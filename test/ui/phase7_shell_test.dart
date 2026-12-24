@@ -369,6 +369,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('cleanup_clear_thumb_cache')));
       await tester.pumpAndSettle();
+      expect(env.library.clearThumbnailCacheCalls, 0);
+      await tester.tap(
+        find.byKey(const Key('cleanup_confirm_clear_thumb_cache')),
+      );
+      await tester.pumpAndSettle();
       expect(env.library.clearThumbnailCacheCalls, 1);
     },
   );

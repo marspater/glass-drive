@@ -375,6 +375,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         fieldKey: const Key('bulk_rename_find_field'),
                         controller: _findCtrl,
                         hint: 'Text or regex pattern…',
+                        autofocus: true,
                         palette: palette,
                         onSubmitted: _submit,
                       );
@@ -477,6 +478,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           ),
                           const SizedBox(height: GlassSpace.xs),
                           _DropdownBox<BulkRenameCaseTransform>(
+                            hostBridge: widget.hostBridge,
                             dropdownKey: const Key('bulk_rename_case_dropdown'),
                             semanticLabel: 'Case Transform',
                             value: _caseTransform,
@@ -533,6 +535,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           ),
                           const SizedBox(height: GlassSpace.xs),
                           _DropdownBox<BulkRenameNumberPlacement>(
+                            hostBridge: widget.hostBridge,
                             dropdownKey: const Key(
                               'bulk_rename_numbering_dropdown',
                             ),
@@ -807,6 +810,7 @@ class _LabeledInput extends StatelessWidget {
     required this.hint,
     required this.palette,
     this.onSubmitted,
+    this.autofocus = false,
   });
 
   final String label;
@@ -817,6 +821,7 @@ class _LabeledInput extends StatelessWidget {
 
   /// Return in any field renames, the macOS default-button convention.
   final ValueChanged<String>? onSubmitted;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -838,6 +843,7 @@ class _LabeledInput extends StatelessWidget {
             child: TextField(
               key: fieldKey,
               controller: controller,
+              autofocus: autofocus,
               onSubmitted: onSubmitted,
               style: GlassText.body(color: palette.textPrimary),
               cursorColor: palette.accent,
@@ -858,6 +864,7 @@ class _LabeledInput extends StatelessWidget {
 
 class _DropdownBox<T> extends StatelessWidget {
   const _DropdownBox({
+    required this.hostBridge,
     required this.dropdownKey,
     required this.semanticLabel,
     required this.value,
@@ -866,6 +873,7 @@ class _DropdownBox<T> extends StatelessWidget {
     required this.onChanged,
   });
 
+  final HostPlatformBridge hostBridge;
   final Key dropdownKey;
   final String semanticLabel;
   final T value;
@@ -877,6 +885,7 @@ class _DropdownBox<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassDropdown<T>(
       key: dropdownKey,
+      hostBridge: hostBridge,
       semanticLabel: semanticLabel,
       value: value,
       items: values

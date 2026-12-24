@@ -83,10 +83,10 @@ void main() {
 
     void setField(WidgetTester tester, SmartRuleField field) {
       tester
-          .widget<DropdownButton<SmartRuleField>>(
+          .widget<GlassDropdown<SmartRuleField>>(
             find.descendant(
               of: find.byKey(const Key('smart_folder_rule_0')),
-              matching: find.byType(DropdownButton<SmartRuleField>),
+              matching: find.byType(GlassDropdown<SmartRuleField>),
             ),
           )
           .onChanged!(field);

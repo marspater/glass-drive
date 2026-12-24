@@ -45,7 +45,7 @@ void main() {
   test('fileKindLabel', () {
     expect(fileKindLabel(files[0]), 'MP4');
     expect(fileKindLabel(files[1]), 'PNG');
-    expect(fileKindLabel(files[2]), 'DOCUMENT');
+    expect(fileKindLabel(files[2]), 'DOCS');
   });
 
   testWidgets('rows are 36px, select with taps and tint when selected', (

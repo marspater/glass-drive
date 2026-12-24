@@ -916,10 +916,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     left: GlassSpace.sm,
                                     child: ExcludeSemantics(
                                       child: _ResolutionBadge(
-                                        label: video.isPortrait
-                                            ? '$resLabel ▯'
-                                            : resLabel,
-                                        rawResolution: resLabel,
+                                        label: resLabel,
+                                        portrait: video.isPortrait,
                                         goldColor: palette.badge4kGoldOnMedia,
                                         goldSurface: palette.badge4kSurface,
                                       ),
@@ -1168,11 +1166,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 key: Key(
                                                   'video_rating_${video.id}',
                                                 ),
+                                                // No vertical padding: the badge
+                                                // must stay shorter than the
+                                                // caption line, or it moves the row.
                                                 padding:
                                                     const EdgeInsets.symmetric(
                                                       horizontal:
                                                           GlassSpace.xsPlus,
-                                                      vertical: GlassSpace.xxs,
                                                     ),
                                                 decoration: BoxDecoration(
                                                   color:
@@ -1320,20 +1320,20 @@ class _FrostedPlayPill extends StatelessWidget {
 class _ResolutionBadge extends StatelessWidget {
   const _ResolutionBadge({
     required this.label,
-    required this.rawResolution,
+    required this.portrait,
     required this.goldColor,
     required this.goldSurface,
   });
 
   final String label;
-  final String rawResolution;
+  final bool portrait;
   final Color goldColor;
   final Color goldSurface;
 
   @override
   Widget build(BuildContext context) {
-    final is4k = rawResolution == '4K';
-    final isHd = rawResolution == '1440p' || rawResolution == '1080p';
+    final is4k = label == '4K';
+    final isHd = label == '1440p' || label == '1080p';
 
     final Color bgColor;
     final Color borderColor;
@@ -1366,13 +1366,26 @@ class _ResolutionBadge extends StatelessWidget {
           width: GlassEnvironment.hairlineOf(context),
         ),
       ),
-      child: Text(
-        label,
-        style: GlassText.micro(
-          weight: is4k ? FontWeight.w700 : FontWeight.w600,
-          color: textColor,
-          tabular: true,
-        ).copyWith(letterSpacing: GlassType.badgeTracking),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: GlassText.micro(
+              weight: is4k ? FontWeight.w700 : FontWeight.w600,
+              color: textColor,
+              tabular: true,
+            ).copyWith(letterSpacing: GlassType.badgeTracking),
+          ),
+          if (portrait) ...<Widget>[
+            const SizedBox(width: GlassSpace.xxs),
+            Icon(
+              Icons.crop_portrait_rounded,
+              size: GlassControl.iconBadge,
+              color: textColor,
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show
         RenderAbstractViewport,
         RenderSliver,
         RenderSliverFixedExtentList,
-        RenderSliverGrid;
+        RenderSliverGrid,
+        RenderSliverMainAxisGroup,
+        RenderSliverSingleBoxAdapter,
+        SliverGeometry;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,20 +20,29 @@ import '../../core/models/drive_models.dart';
 import '../state/file_selection.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import 'file_artwork.dart' show FileArtworkSpec;
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'rubber_band.dart';
 import '../../core/platform/glass_environment.dart';
 
-/// Short kind label for the Kind column: the extension, else the mime subtype.
+/// Short kind label for the Kind column: the badge name of a Google file, else
+/// the extension, else the mime subtype when it is short enough to fit.
 String fileKindLabel(DriveFile f) {
   if (f.isFolder) return 'Folder';
+  final badge = FileArtworkSpec.resolve(
+    mimeType: f.mimeType,
+    fileName: f.name,
+  ).badgeLabel;
+  if (f.mimeType.startsWith('application/vnd.google-apps.')) return badge;
   final dot = f.name.lastIndexOf('.');
   if (dot > 0 && f.name.length - dot <= 6) {
     return f.name.substring(dot + 1).toUpperCase();
   }
   final sub = f.mimeType.split('/').last;
-  return sub.substring(sub.lastIndexOf('.') + 1).toUpperCase();
+  final short = sub.substring(sub.lastIndexOf('.') + 1).toUpperCase();
+  if (short.isNotEmpty && short.length <= 5) return short;
+  return f.isVideo ? 'VIDEO' : badge;
 }
 
 IconData _iconFor(DriveFile f) => switch (f) {
@@ -157,11 +170,24 @@ class KeyboardReveal {
     if (box == null || !box.attached || position == null) return;
     final viewport = RenderAbstractViewport.maybeOf(box);
     if (viewport == null) return;
+    var insets = maybeOf(context)?.insets ?? EdgeInsets.zero;
+    // A list row must also clear the header pinned over the rows.
+    final header = context
+        .findAncestorRenderObjectOfType<RenderSliverMainAxisGroup>()
+        ?.firstChild;
+    if (header is _RenderPinnedListHeader) {
+      insets = insets.copyWith(
+        top: math.max(
+          insets.top,
+          header.pinInset + (header.geometry?.scrollExtent ?? 0),
+        ),
+      );
+    }
     // The offsets that align the box's leading edge with the viewport's top
     // and its trailing edge with the bottom give its own scroll extent.
     final to = offsetToReveal(
       position,
-      maybeOf(context)?.insets ?? EdgeInsets.zero,
+      insets,
       viewport.getOffsetToReveal(box, 0).offset,
       viewport.getOffsetToReveal(box, 1).offset + position.viewportDimension,
     );
@@ -196,7 +222,7 @@ class KeyboardRevealScope extends InheritedWidget {
 }
 
 /// One row per file, scaled to fit the current text scaler.
-class FileListView extends StatelessWidget {
+class FileListView extends StatefulWidget {
   const FileListView({
     super.key,
     required this.files,
@@ -210,6 +236,7 @@ class FileListView extends StatelessWidget {
     this.asSliver = false,
     this.rowExtent = rowHeight,
     this.keyboardFocusEpoch = 0,
+    this.pinnedHeaderInset,
   });
 
   static const double rowHeight = 36;
@@ -239,35 +266,79 @@ class FileListView extends StatelessWidget {
   /// focused item syncs keyboard focus and scrolls into view.
   final int keyboardFocusEpoch;
 
-  /// [rowExtent] plus whatever the text scaler adds to a body line, so the
+  /// With [asSliver], how far below the viewport's top the column header stays
+  /// while rows scroll under it. Null: clear of the chrome that the enclosing
+  /// [KeyboardRevealScope] declares.
+  final double? pinnedHeaderInset;
+
+  @override
+  State<FileListView> createState() => _FileListViewState();
+}
+
+class _FileListViewState extends State<FileListView> {
+  late final ValueNotifier<int> _epoch = ValueNotifier<int>(
+    widget.keyboardFocusEpoch,
+  );
+
+  /// The rows' delegate, kept while the rows stay the same: a sliver given the
+  /// identical delegate rebuilds no row, so arrow steps and selection changes
+  /// reach only the rows that listen for them.
+  SliverChildBuilderDelegate? _rows;
+  double? _rowsExtent;
+
+  @override
+  void didUpdateWidget(FileListView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.files, widget.files) ||
+        oldWidget.selection != widget.selection ||
+        (oldWidget.onContextMenu == null) != (widget.onContextMenu == null) ||
+        (oldWidget.onStartDrag == null) != (widget.onStartDrag == null)) {
+      _rows = null;
+    }
+    _epoch.value = widget.keyboardFocusEpoch;
+  }
+
+  @override
+  void dispose() {
+    _epoch.dispose();
+    super.dispose();
+  }
+
+  SliverChildBuilderDelegate _delegate(double extent) {
+    if (_rowsExtent != extent) _rows = null;
+    _rowsExtent = extent;
+    final files = widget.files;
+    return _rows ??= SliverChildBuilderDelegate(
+      (context, i) => _item(files[i], extent),
+      childCount: files.length,
+    );
+  }
+
+  /// [FileListView.rowExtent] plus whatever the text scaler adds to a body line, so the
   /// density's height holds exactly at 1.0x and rows grow with larger text.
   double _scaledRowExtent(BuildContext context) {
     final scaledLine = MediaQuery.textScalerOf(context).scale(GlassType.body);
-    return rowExtent + math.max(0.0, scaledLine - GlassType.body);
+    return widget.rowExtent + math.max(0.0, scaledLine - GlassType.body);
   }
 
-  Widget _item(BuildContext context, int i, double effectiveExtent) {
-    final f = files[i];
+  Widget _item(DriveFile f, double effectiveExtent) {
     return RubberBandItem(
       key: ValueKey<String>(f.id),
       id: f.id,
       child: _Row(
         file: f,
         height: effectiveExtent,
-        selected: selection.contains(f.id),
-        isFocusedItem: selection.focus == f.id,
-        keyboardFocusEpoch: keyboardFocusEpoch,
+        selection: widget.selection,
+        keyboardFocusEpoch: _epoch,
+        // Read when called: the row outlives rebuilds that replace them.
         onTap: () => _tap(f),
-        onOpen: () => onOpen(f),
-        onFocusSelect: () {
-          selection.focusItem(f.id);
-        },
-        onContextMenu: onContextMenu == null
+        onOpen: () => widget.onOpen(f),
+        onContextMenu: widget.onContextMenu == null
             ? null
-            : (position) => onContextMenu!(f, position),
-        onStartDrag: onStartDrag == null || !f.inMyDrive
+            : (position) => widget.onContextMenu?.call(f, position),
+        onStartDrag: widget.onStartDrag == null || !f.inMyDrive
             ? null
-            : () => onStartDrag!(f),
+            : () => widget.onStartDrag?.call(f),
       ),
     );
   }
@@ -275,20 +346,25 @@ class FileListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final effectiveExtent = _scaledRowExtent(context);
-    final header = _Header(sort: sort, onSortChanged: onSortChanged);
-    if (asSliver) {
+    final header = _Header(
+      sort: widget.sort,
+      onSortChanged: widget.onSortChanged,
+    );
+    if (widget.asSliver) {
       return SliverMainAxisGroup(
         slivers: <Widget>[
-          SliverToBoxAdapter(child: header),
-          ListenableBuilder(
-            listenable: selection,
-            builder: (context, _) => SliverFixedExtentList(
-              itemExtent: effectiveExtent,
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => _item(context, i, effectiveExtent),
-                childCount: files.length,
-              ),
-            ),
+          _PinnedListHeader(
+            pinInset:
+                widget.pinnedHeaderInset ??
+                KeyboardReveal.maybeOf(context)?.insets.top ??
+                0,
+            backing: DriveGlassPalette.of(context).menuSurface
+                .withValues(alpha: 1),
+            child: header,
+          ),
+          SliverFixedExtentList(
+            itemExtent: effectiveExtent,
+            delegate: _delegate(effectiveExtent),
           ),
         ],
       );
@@ -297,14 +373,10 @@ class FileListView extends StatelessWidget {
       children: <Widget>[
         header,
         Expanded(
-          child: ListenableBuilder(
-            listenable: selection,
-            builder: (context, _) => ListView.builder(
-              controller: controller,
-              itemExtent: effectiveExtent,
-              itemCount: files.length,
-              itemBuilder: (context, i) => _item(context, i, effectiveExtent),
-            ),
+          child: ListView.custom(
+            controller: widget.controller,
+            itemExtent: effectiveExtent,
+            childrenDelegate: _delegate(effectiveExtent),
           ),
         ),
       ],
@@ -312,6 +384,7 @@ class FileListView extends StatelessWidget {
   }
 
   void _tap(DriveFile f) {
+    final selection = widget.selection;
     final keys = HardwareKeyboard.instance;
     // Ctrl+click opens the context menu instead (the row's pointer handler).
     if (keys.isControlPressed) return;
@@ -323,6 +396,96 @@ class FileListView extends StatelessWidget {
     } else {
       selection.click(f.id);
     }
+  }
+}
+
+/// The column header as a sliver: it takes its own height of scroll extent,
+/// like any box, but once it would pass [pinInset] below the viewport's top it
+/// stays there, over [backing], until the rows after it have gone.
+///
+/// The framework's pinned headers stop at the viewport's edge, which is under
+/// the floating toolbar here.
+class _PinnedListHeader extends SingleChildRenderObjectWidget {
+  const _PinnedListHeader({
+    required this.pinInset,
+    required this.backing,
+    required super.child,
+  });
+
+  final double pinInset;
+  final Color backing;
+
+  @override
+  _RenderPinnedListHeader createRenderObject(BuildContext context) =>
+      _RenderPinnedListHeader(pinInset, backing);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderPinnedListHeader renderObject,
+  ) => renderObject
+    ..pinInset = pinInset
+    ..backing = backing;
+}
+
+class _RenderPinnedListHeader extends RenderSliverSingleBoxAdapter {
+  _RenderPinnedListHeader(this._pinInset, this._backing);
+
+  double _pinInset;
+  double get pinInset => _pinInset;
+  set pinInset(double value) {
+    if (value == _pinInset) return;
+    _pinInset = value;
+    markNeedsLayout();
+  }
+
+  Color _backing;
+  set backing(Color value) {
+    if (value == _backing) return;
+    _backing = value;
+    markNeedsPaint();
+  }
+
+  @override
+  double childMainAxisPosition(RenderBox child) => 0;
+
+  @override
+  void performLayout() {
+    final c = constraints;
+    child!.layout(c.asBoxConstraints(), parentUsesSize: true);
+    final height = child!.size.height;
+    // Where this sliver starts in the viewport; 0 once it is scrolled past.
+    final top = c.viewportMainAxisExtent - c.remainingPaintExtent;
+    final origin = math.min(
+      math.max(0.0, _pinInset - top),
+      c.remainingPaintExtent,
+    );
+    geometry = SliverGeometry(
+      scrollExtent: height,
+      paintOrigin: origin,
+      paintExtent: math.min(height, c.remainingPaintExtent - origin),
+      layoutExtent: (height - c.scrollOffset).clamp(
+        0.0,
+        math.min(height, c.remainingPaintExtent - origin),
+      ),
+      maxPaintExtent: height,
+      cacheExtent: calculateCacheOffset(c, from: 0, to: height),
+      hasVisualOverflow: true,
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (geometry!.visible && geometry!.paintOrigin > 0) {
+      context.canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          offset & child!.size,
+          const Radius.circular(GlassRadii.small),
+        ),
+        Paint()..color = _backing,
+      );
+    }
+    super.paint(context, offset);
   }
 }
 
@@ -452,24 +615,20 @@ class _Row extends StatefulWidget {
   const _Row({
     required this.file,
     required this.height,
-    required this.selected,
-    required this.isFocusedItem,
+    required this.selection,
     required this.keyboardFocusEpoch,
     required this.onTap,
     required this.onOpen,
-    required this.onFocusSelect,
     this.onContextMenu,
     this.onStartDrag,
   });
 
   final DriveFile file;
   final double height;
-  final bool selected;
-  final bool isFocusedItem;
-  final int keyboardFocusEpoch;
+  final FileSelection selection;
+  final ValueListenable<int> keyboardFocusEpoch;
   final VoidCallback onTap;
   final VoidCallback onOpen;
-  final VoidCallback onFocusSelect;
   final ValueChanged<Offset>? onContextMenu;
   final VoidCallback? onStartDrag;
 
@@ -488,14 +647,27 @@ class _RowState extends State<_Row> {
   final FocusNode _focusNode = FocusNode();
   bool _focusFromPointer = false;
 
+  /// Focus that came from Tab or arrows; a click's focus draws no ring.
+  bool _keyboardFocused = false;
+  bool _focusFromClick = false;
+
+  late bool _selected;
+  late int _epoch;
+
+  bool get _isFocusedItem => widget.selection.focus == widget.file.id;
+
   @override
   void initState() {
     super.initState();
+    _selected = widget.selection.contains(widget.file.id);
+    _epoch = widget.keyboardFocusEpoch.value;
+    widget.selection.addListener(_onSelection);
+    widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
     // Arrow navigation to a row outside the cache extent: it mounts later.
     if (KeyboardReveal.claimMount(
       context,
-      isFocusedItem: widget.isFocusedItem,
-      epoch: widget.keyboardFocusEpoch,
+      isFocusedItem: _isFocusedItem,
+      epoch: _epoch,
     )) {
       _scheduleReveal();
     }
@@ -504,10 +676,25 @@ class _RowState extends State<_Row> {
   @override
   void didUpdateWidget(covariant _Row oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.selection != widget.selection) {
+      oldWidget.selection.removeListener(_onSelection);
+      widget.selection.addListener(_onSelection);
+    }
+    _selected = widget.selection.contains(widget.file.id);
+  }
+
+  void _onSelection() {
+    final selected = widget.selection.contains(widget.file.id);
+    if (selected != _selected) setState(() => _selected = selected);
+  }
+
+  void _onKeyboardNavigate() {
+    final old = _epoch;
+    _epoch = widget.keyboardFocusEpoch.value;
     if (KeyboardReveal.navigated(
-      isFocusedItem: widget.isFocusedItem,
-      epoch: widget.keyboardFocusEpoch,
-      oldEpoch: oldWidget.keyboardFocusEpoch,
+      isFocusedItem: _isFocusedItem,
+      epoch: _epoch,
+      oldEpoch: old,
     )) {
       _scheduleReveal();
     }
@@ -515,7 +702,7 @@ class _RowState extends State<_Row> {
 
   void _scheduleReveal() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.isFocusedItem) return;
+      if (!mounted || !_isFocusedItem) return;
       KeyboardReveal.reveal(
         context,
         _focusNode,
@@ -526,6 +713,8 @@ class _RowState extends State<_Row> {
 
   @override
   void dispose() {
+    widget.selection.removeListener(_onSelection);
+    widget.keyboardFocusEpoch.removeListener(_onKeyboardNavigate);
     _focusNode.dispose();
     super.dispose();
   }
@@ -536,7 +725,12 @@ class _RowState extends State<_Row> {
     // on a sort header focused earlier.
     // The click's own handlers decide the selection, not the focus change.
     _focusFromPointer = true;
-    _focusNode.requestFocus();
+    if (_focusNode.hasFocus) {
+      if (_keyboardFocused) setState(() => _keyboardFocused = false);
+    } else {
+      _focusFromClick = true;
+      _focusNode.requestFocus();
+    }
     _dragged = false;
     if (HardwareKeyboard.instance.isControlPressed) {
       // A Ctrl+click is a secondary click on macOS.
@@ -549,8 +743,7 @@ class _RowState extends State<_Row> {
     // callbacks wait out the double-tap window. A plain press on a selected
     // row waits for the tap, so a drag takes the whole selection.
     final keys = HardwareKeyboard.instance;
-    _selectedOnDown =
-        !widget.selected || keys.isShiftPressed || keys.isMetaPressed;
+    _selectedOnDown = !_selected || keys.isShiftPressed || keys.isMetaPressed;
     if (_selectedOnDown) widget.onTap();
   }
 
@@ -561,7 +754,7 @@ class _RowState extends State<_Row> {
     if ((e.buttons & kPrimaryButton) == 0) return;
     if ((e.position - start).distance < _dragStartDistance) return;
     _dragged = true;
-    if (!widget.selected) widget.onTap();
+    if (!_selected) widget.onTap();
     drag();
   }
 
@@ -585,7 +778,7 @@ class _RowState extends State<_Row> {
 
     return Semantics(
       button: true,
-      selected: widget.selected,
+      selected: _selected,
       focused: _focused,
       label: semanticSummary,
       hint: 'Double-click or press Return to open',
@@ -597,11 +790,18 @@ class _RowState extends State<_Row> {
       child: Focus(
         focusNode: _focusNode,
         onFocusChange: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
+          final keyboard = focused && !_focusFromClick;
+          _focusFromClick = false;
+          if (_focused != focused || _keyboardFocused != keyboard) {
+            setState(() {
+              _focused = focused;
+              _keyboardFocused = keyboard;
+            });
+          }
           final fromPointer = _focusFromPointer;
           _focusFromPointer = false;
           if (focused && !fromPointer) {
-            widget.onFocusSelect();
+            widget.selection.focusItem(f.id);
           }
         },
         child: Listener(
@@ -621,7 +821,7 @@ class _RowState extends State<_Row> {
                   : (d) => widget.onContextMenu!(d.globalPosition),
               child: CustomPaint(
                 foregroundPainter:
-                    _focused &&
+                    _keyboardFocused &&
                         FocusManager.instance.highlightMode ==
                             FocusHighlightMode.traditional
                     ? GlassFocusRingPainter(
@@ -639,7 +839,7 @@ class _RowState extends State<_Row> {
                     horizontal: GlassSpace.md,
                   ),
                   decoration: BoxDecoration(
-                    color: widget.selected
+                    color: _selected
                         ? palette.accentSoft
                         : _hovered
                         ? palette.controlSurface
