@@ -1,6 +1,26 @@
 # UI, UX and motion audit, 2026-12-24
 
-Commit `04a954f` (head of PR 72). No app code was changed. Accessibility was out of scope, as asked.
+Audited commit: `04a954f`. Accessibility was out of scope, as asked.
+
+**Status: all 45 findings now have a fix on this branch**, plus one found afterwards (46). Everything below this section describes the app *before* the fixes, and its fix labels are those of the audit itself.
+
+| What | How it was checked after the fix |
+|---|---|
+| 46, dragging tabs | In the real app with real mouse events: 6 of 6 drags reordered the tabs with the window still, and the empty strip still dragged it. An earlier run without logging had its first drag fail, cause unknown; stray mouse input is likely |
+| 1, full screen | In the real app, Dark and Light: the tabs are fully visible and no toolbar strip is on screen |
+| 2–7, 12–17, 35 | Re-measured in the patched copy, as listed below; the tests still pass on this branch |
+| Most of the others | Widget tests in `test/ui/audit_shell_test.dart`, `audit_chrome_test.dart` and `audit_views_test.dart`, named by finding number |
+| 27 | The Dart side by a test. Not tried with a real file drag |
+| 28 | Not tried. The same call from the empty tab strip moves the window |
+| 34, 37, 45 | Not re-checked beyond the existing tests |
+| Frame times | Still not measured |
+
+#### 46. Tabs could not be dragged into a new order (P1)
+- **Where:** `TabStrip`, `lib/ui/widgets/tab_strip.dart`; `MainFlutterWindow`
+- **Evidence (measured):** in a test window built like this one, a drag in the title bar moved the window 119 pt along with a pointer that moved 120.
+- **Root cause:** the tabs lie in the title bar, which macOS lets you drag the window by. The window followed the pointer, so the dragged tab never reached its neighbour. The widget test passed because it has no real window.
+- **Fix:** the window cannot be moved while the pointer is on tabs that can change places.
+- **Accept when:** a real mouse drag reorders the tabs, the window stays put, and the empty part of the strip still drags the window.
 
 **How it was tested.** A profile (AOT) build ran the real shell, theme and native glass on made-up data, with a separate bundle ID and a cloned home folder, so the live library was never opened. It was driven over the VM service with synthetic pointer and trackpad events plus real background shortcuts. Layout errors and double-click behaviour were checked again with widget tests. Machine: MacBook Air M5, 2x Retina, 60 Hz, macOS 27.3.1, on battery.
 
@@ -225,7 +245,7 @@ P2 (12–33) and P3 (34–45) follow as tables.
 
 ## 4. Fix and re-profile loop
 
-Nothing has been applied to the repo. The fixes that exist (12 files) are kept as `build/audit/fixes.patch`, next to the measuring harness. That folder is git-ignored, and `flutter clean` deletes it.
+At the time of the audit nothing had been applied; the results here are from a patched copy.
 
 ### The existing tests, run on the patched copy
 
@@ -235,7 +255,7 @@ Nothing has been applied to the repo. The fixes that exist (12 files) are kept a
 | Non-UI tests | 933 passed, 2 skipped |
 | UI tests | 675 passed, 1 skipped, **4 failed** |
 
-The four failures pin the old look or behaviour, so applying the patch means updating them. With their expectations changed, all three files pass, leak checks included:
+The four failures pin the old look or behaviour, so applying the patch meant updating them, which is done. With their expectations changed, all three files pass, leak checks included:
 
 - `card_focus_ring_test.dart`, "VideoGridCard selection draws the selection look": looks for the border in `decoration`, and finding 15 moves it to `foregroundDecoration`.
 - `rebuild_isolation_test.dart`, "menus are re-sent on a selection change, not on ticks": expects a menu send when the selection moves from one file to another, which finding 14 removes.
