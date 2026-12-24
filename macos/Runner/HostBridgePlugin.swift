@@ -1359,6 +1359,10 @@ final class HostBridgePlugin: NSObject {
       updateBackgroundWorkActivity(active: active)
       result(nil)
 
+    case "setWindowMovable":
+      window?.isMovable = call.arguments as? Bool ?? true
+      result(nil)
+
     case "performWindowDrag":
       DispatchQueue.main.async { [weak self] in
         guard let window = self?.window else {
@@ -1559,6 +1563,15 @@ final class HostBridgePlugin: NSObject {
 
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// Files dragged over the window, 0 once they left or were dropped.
+  func notifyFilesHovering(_ count: Int) {
+    guard !isPluginDisposed() else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, !self.isPluginDisposed() else { return }
+      self.methodChannel.invokeMethod("onFilesHovering", arguments: count)
     }
   }
 

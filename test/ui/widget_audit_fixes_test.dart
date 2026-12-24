@@ -377,9 +377,9 @@ void main() {
     testWidgets('a capped preview panel reverses from its visible width', (
       tester,
     ) async {
-      // Just above the auto-collapse width: the sidebar still docks and the
-      // window is narrow enough to cap the preview.
-      await pumpShell(tester, size: const Size(1040, 800));
+      // The smallest window with the largest cards caps the preview.
+      await pumpShell(tester, size: const Size(843, 800));
+      c.setCardMinWidth(360);
       c.setPreviewPanelOpen(true);
       c.setPreviewPanelWidth(GalleryController.maxPreviewPanelWidth);
       await tester.pumpAndSettle();

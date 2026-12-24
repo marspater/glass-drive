@@ -152,11 +152,21 @@ class MacosHostBridge implements HostPlatformBridge {
     _windowChromeSub = null;
     _windowChromeNotifier.dispose();
     await _droppedFilesEventController.close();
+    _hoveringFileCount.dispose();
     _windowActiveNotifier.dispose();
     _accessibilityNotifier.dispose();
   }
 
+  final ValueNotifier<int> _hoveringFileCount = ValueNotifier<int>(0);
+
+  @override
+  ValueListenable<int> get hoveringFileCount => _hoveringFileCount;
+
   Future<dynamic> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'onFilesHovering') {
+      if (call.arguments case final int count) _hoveringFileCount.value = count;
+      return null;
+    }
     if (call.method == 'onFilesDropped') {
       final (List<Object?>? items, String? opName) = switch (call.arguments) {
         final List<Object?> list => (list, null),
@@ -814,6 +824,16 @@ class MacosHostBridge implements HostPlatformBridge {
       return;
     } on PlatformException {
       return;
+    }
+  }
+
+  @override
+  Future<void> setWindowMovable(bool movable) async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>('setWindowMovable', movable);
+    } on PlatformException catch (e) {
+      AppLogger.instance.warn('HostBridge', 'setWindowMovable failed', e);
     }
   }
 

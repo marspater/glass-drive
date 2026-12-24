@@ -122,6 +122,9 @@ abstract class HostPlatformBridge {
   });
   Future<bool> startFileDrag(List<String> filePaths);
   Stream<DroppedFilesEvent> get droppedFilesEvents;
+
+  /// Files being dragged over the window, or 0.
+  ValueListenable<int> get hoveringFileCount;
   ValueListenable<bool> get windowActive;
   Stream<bool> get windowActiveChanges;
 
@@ -166,6 +169,9 @@ abstract class HostPlatformBridge {
   Future<void> copyToClipboard(String text);
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
+
+  /// Whether a press in the title bar drags the window.
+  Future<void> setWindowMovable(bool movable);
 
   /// Updates whether macOS should keep timers active for queued background work.
   ///

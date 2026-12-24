@@ -160,13 +160,18 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       // Lies in the title bar band when docked.
-                      TitlebarDoubleClickRegion(
-                        hostBridge: widget.hostBridge,
-                        child: _PreviewPanelHeader(
-                          selectedCount:
-                              selectedFiles.length + selectedFolders.length,
-                          palette: palette,
-                          onClose: controller.togglePreviewPanel,
+                      GestureDetector(
+                        key: const Key('preview_panel_drag_region'),
+                        onPanStart: (_) =>
+                            unawaited(widget.hostBridge.performWindowDrag()),
+                        child: TitlebarDoubleClickRegion(
+                          hostBridge: widget.hostBridge,
+                          child: _PreviewPanelHeader(
+                            selectedCount:
+                                selectedFiles.length + selectedFolders.length,
+                            palette: palette,
+                            onClose: controller.togglePreviewPanel,
+                          ),
                         ),
                       ),
                       const GlassDivider(),
@@ -540,18 +545,30 @@ class _PreviewPanelState extends State<PreviewPanel> {
           children: <Widget>[
             _SectionHeading(label: 'RATING', palette: palette),
             const Spacer(),
-            if (mixedRating)
-              Text('Mixed', style: GlassText.micro(color: palette.textTertiary))
-            else if (commonRating > 0)
-              GlassPill(
-                key: const Key('preview_rating_clear'),
-                chip: true,
-                borderless: true,
-                action: true,
-                label: 'Clear',
-                tint: palette.accentText,
-                onTap: () => unawaited(controller.setRating(files, 0)),
-              ),
+            // Clear always holds its place, or rating a file would push the
+            // stars down under the pointer.
+            Stack(
+              alignment: AlignmentDirectional.centerEnd,
+              children: <Widget>[
+                Visibility.maintain(
+                  visible: commonRating > 0,
+                  child: GlassPill(
+                    key: const Key('preview_rating_clear'),
+                    chip: true,
+                    borderless: true,
+                    action: true,
+                    label: 'Clear',
+                    tint: palette.accentText,
+                    onTap: () => unawaited(controller.setRating(files, 0)),
+                  ),
+                ),
+                if (mixedRating)
+                  Text(
+                    'Mixed',
+                    style: GlassText.micro(color: palette.textTertiary),
+                  ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: GlassSpace.xsPlus),

@@ -387,10 +387,21 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     windowDragCalls++;
   }
 
+  bool windowMovable = true;
+
+  @override
+  Future<void> setWindowMovable(bool movable) async {
+    windowMovable = movable;
+  }
+
   @override
   Future<void> setBackgroundWorkActive(bool active) async {
     backgroundWorkActive = active;
   }
+
+  @override
+  ValueListenable<int> get hoveringFileCount => hoveringFiles;
+  final ValueNotifier<int> hoveringFiles = ValueNotifier<int>(0);
 
   @override
   ValueListenable<WindowChromeState> get windowChrome => windowChromeNotifier;
@@ -522,6 +533,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     await windowActiveController.close();
     windowActiveNotifier.dispose();
     windowChromeNotifier.dispose();
+    hoveringFiles.dispose();
     accessibilityNotifier.dispose();
   }
 }

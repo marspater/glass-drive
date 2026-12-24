@@ -554,7 +554,7 @@ abstract final class GlassWindow {
 
   /// Below this the sidebar collapses itself while a side panel is open, so
   /// the grid keeps a card column instead of losing both.
-  static const double sidebarAutoCollapseWidth = 1000;
+  static const double sidebarAutoCollapseWidth = 1200;
 
   /// Toolbar ladder, measured on the toolbar's own content width.
   static const double toolbarPreviewToggleWidth = 260;

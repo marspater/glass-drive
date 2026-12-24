@@ -70,13 +70,19 @@ class BrowserState extends ChangeNotifier {
 
   void _onSelectionChanged() {
     if (_disposed) return;
+    _selectedFileCount = _selectedVideoCount = null;
     _inspectedFolderOverride = null;
     if (isActive) {
       final candidate = selection.length == 1 ? selectedVideo : null;
       app.scheduleVideoPrewarm(candidate);
     }
-    _notify();
+    // Not [_notify]: the content is the same, only the marks on it moved.
+    notifyListeners();
   }
+
+  /// Moves with every change but a selection change, for listeners that
+  /// follow [selection] item by item.
+  final ValueNotifier<int> contentVersion = ValueNotifier<int>(0);
 
   final AppState app;
   final String id;
@@ -279,6 +285,7 @@ class BrowserState extends ChangeNotifier {
     if (identical(r, _cacheResult) && _cacheSort == _query.sort) return;
     _cacheResult = r;
     _cacheSort = _query.sort;
+    _selectedFileCount = _selectedVideoCount = null;
     _mixedItems = mixedBrowserFiles(subfolders, videos, _query.sort);
     _filesById = <String, DriveFile>{for (final f in videos) f.id: f};
     _anyTags = videos.any((v) => v.tags.isNotEmpty);
@@ -299,21 +306,21 @@ class BrowserState extends ChangeNotifier {
   /// Selected files (not folders), counted over the selection only.
   int get selectedFileCount {
     _refreshCache();
-    var n = 0;
-    for (final id in selection.ids) {
-      if (_filesById.containsKey(id)) n++;
-    }
-    return n;
+    return _selectedFileCount ??= selection.ids
+        .where(_filesById.containsKey)
+        .length;
   }
+
+  // Every selected card asks, so they are counted once per change.
+  int? _selectedFileCount;
+  int? _selectedVideoCount;
 
   /// Selected videos, which Fix Thumbnail acts on.
   int get selectedVideoCount {
     _refreshCache();
-    var n = 0;
-    for (final id in selection.ids) {
-      if (_filesById[id]?.isVideo ?? false) n++;
-    }
-    return n;
+    return _selectedVideoCount ??= selection.ids
+        .where((id) => _filesById[id]?.isVideo ?? false)
+        .length;
   }
 
   /// Selected ids in display order (folders first).
@@ -847,9 +854,21 @@ class BrowserState extends ChangeNotifier {
         selection.focus != null &&
         subfolders.any((f) => f.id == selection.focus);
     final columns = inFolderGrid ? _folderCrossAxisCount : _gridCrossAxisCount;
-    final step = _viewMode == GalleryViewMode.list
-        ? deltaRow
-        : deltaCol + deltaRow * columns;
+    final int step;
+    if (_viewMode != GalleryViewMode.list) {
+      step = deltaCol + deltaRow * columns;
+    } else if (inFolderGrid) {
+      // Folders stay cards above the list: rows step by row, and the last
+      // one leads to the first file.
+      final i = subfolders.indexWhere((f) => f.id == selection.focus);
+      final last = subfolders.length - 1;
+      final lands = i + deltaCol + deltaRow * columns;
+      step = deltaRow > 0 && lands > last
+          ? (i ~/ columns == last ~/ columns ? last + 1 : last) - i
+          : lands - i;
+    } else {
+      step = deltaRow;
+    }
     if (step == 0) return;
     selection.move(step, extend: extend);
   }
@@ -1001,6 +1020,28 @@ class BrowserState extends ChangeNotifier {
     unawaited(requery());
   }
 
+  /// Whether a header chip narrows the view.
+  bool get hasFilters =>
+      _query.kind != FileKindFilter.all ||
+      _query.modifiedAfter != null ||
+      _query.addedAfter != null ||
+      _query.duration != DurationFilter.any ||
+      _query.quality != QualityFilter.any;
+
+  /// Every header chip back to "any".
+  void clearFilters() {
+    _modifiedFilter = _addedFilter = HeaderModifiedFilter.any;
+    _query = _query.copyWith(
+      kind: FileKindFilter.all,
+      clearModifiedAfter: true,
+      clearAddedAfter: true,
+      duration: DurationFilter.any,
+      quality: QualityFilter.any,
+      offset: 0,
+    );
+    unawaited(requery());
+  }
+
   static DateTime? modifiedAfterFor(HeaderModifiedFilter f, DateTime now) =>
       switch (f) {
         HeaderModifiedFilter.any => null,
@@ -1011,7 +1052,9 @@ class BrowserState extends ChangeNotifier {
       };
 
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    contentVersion.value++;
+    notifyListeners();
   }
 
   @override
@@ -1020,6 +1063,7 @@ class BrowserState extends ChangeNotifier {
     _searchDebounce?.cancel();
     selection.dispose();
     cardMinWidth.dispose();
+    contentVersion.dispose();
     placeholders.dispose();
     super.dispose();
   }

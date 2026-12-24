@@ -702,7 +702,21 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return negotiatedDragOperation(for: sender).appKitOperation
+    let operation = negotiatedDragOperation(for: sender).appKitOperation
+    if operation != [] {
+      hostBridgePlugin?.notifyFilesHovering(
+        max(1, sender.draggingPasteboard.pasteboardItems?.count ?? 1)
+      )
+    }
+    return operation
+  }
+
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    hostBridgePlugin?.notifyFilesHovering(0)
+  }
+
+  func draggingEnded(_ sender: NSDraggingInfo) {
+    hostBridgePlugin?.notifyFilesHovering(0)
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
