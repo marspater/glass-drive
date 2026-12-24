@@ -939,8 +939,8 @@ void main() {
           final r = rectOf(id);
           return r != null && r.top >= chrome && r.bottom <= bottom;
         }).toList();
-        // Mid-way: the topmost row sits under the list's pinned header.
-        c.selectItem(visible[visible.length ~/ 2]);
+        // The list's pinned header covers its topmost row.
+        c.selectItem(visible[list ? 1 : 0]);
         await tester.pumpAndSettle();
         await key(tester, LogicalKeyboardKey.arrowRight);
         final offset = position.pixels;
