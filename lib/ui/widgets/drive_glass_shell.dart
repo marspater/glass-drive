@@ -3,6 +3,7 @@ import 'dart:io' show File;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -1107,6 +1108,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _detailsPinned(c) &&
       MediaQuery.sizeOf(context).width >= _dockDetailsMinWidth;
 
+  /// Room the floating preview takes from the grid, so no column hides under it.
+  double _floatingPreviewInset(BuildContext context, GalleryController c) =>
+      c.previewPanelOpen &&
+          c.activeSection == WorkspaceSection.browser &&
+          MediaQuery.sizeOf(context).width < GlassWindow.panelDockMinWidth
+      ? math.min(c.previewPanelWidth, _previewMaxWidth(context, c)) +
+            GlassSpace.windowInset
+      : 0;
+
   static const ValueKey<String> _detailsOpenKey = ValueKey<String>(
     'details_open',
   );
@@ -1324,7 +1334,6 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           builder: (context, _) {
             final grid = ListenableBuilder(
               listenable: Listenable.merge(<Listenable>[
-                browser.cardMinWidth,
                 controller.app.density,
                 controller.app.activeSectionNotifier,
                 controller.app.phase7DataVersion,
@@ -1341,7 +1350,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                   padding: EdgeInsets.only(
                     right: _detailsReserveSpace(context, controller)
                         ? _detailsInset
-                        : 0,
+                        : _floatingPreviewInset(context, controller),
                   ),
                   child: gridChild,
                 ),
@@ -1464,6 +1473,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         hostBridge: widget.hostBridge,
         groups: groups,
         isLoading: controller.isLoadingDuplicates && scan == null,
+        loadFailed: controller.duplicatesLoadFailed,
         isRescanning: controller.isLoadingDuplicates,
         trashProgress: trashProgress,
         lastSynced: scan?.lastSync ?? controller.stats?.lastSync,
@@ -1569,6 +1579,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           GlassSpace.xl,
       data: data,
       isLoading: controller.isLoadingAnalytics && data == null,
+      loadFailed: controller.analyticsLoadFailed,
       isRefreshing: controller.isLoadingAnalytics,
       onSyncNow: () => unawaited(controller.triggerSync()),
       onRefresh: () =>
@@ -1649,6 +1660,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       hostBridge: widget.hostBridge,
       data: data,
       isLoading: controller.isLoadingCleanup && data == null,
+      loadFailed: controller.cleanupLoadFailed,
       isRefreshing: controller.isLoadingCleanup,
       isClearingVfs: controller.isClearingCache,
       isClearingThumbs: controller.isClearingThumbCache,
@@ -2224,9 +2236,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         !previewDocked)
                                       Positioned(
                                         key: const Key('preview_panel_overlay'),
-                                        top: topChromeHeight + GlassSpace.xl,
-                                        right: GlassSpace.windowInset,
-                                        bottom: GlassSpace.windowInset,
+                                        // The panel insets itself.
+                                        top:
+                                            topChromeHeight +
+                                            GlassSpace.xl -
+                                            GlassSpace.windowInset,
+                                        right: 0,
+                                        bottom: 0,
                                         child: FocusTraversalOrder(
                                           order: const NumericFocusOrder(4.5),
                                           child: _previewPanel(
@@ -2543,7 +2559,27 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     super.initState();
     _syncListenables();
     widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
+    _cardWidth = widget.controller.browser.cardMinWidth
+      ..addListener(_onCardWidth);
+    _search = widget.controller.query.searchQuery;
   }
+
+  late final ValueNotifier<double> _cardWidth;
+  double _availableWidth = 0;
+  double _spacing = 0;
+  late String _search;
+
+  int _columnsFor(double width) =>
+      math.max(1, ((width + _spacing) / (_cardWidth.value + _spacing)).floor());
+
+  /// The slider changes nothing until it changes the column count.
+  void _onCardWidth() {
+    if (mounted && _columnsFor(_availableWidth) != _gridColumns) {
+      setState(() {});
+    }
+  }
+
+  int? _gridColumns;
 
   @override
   void didUpdateWidget(_GalleryContentGrid oldWidget) {
@@ -2720,19 +2756,26 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     _columns = columns;
     _rowStride = rowStride;
     if (oldColumns == null ||
-        oldColumns == columns ||
         oldStride <= 0 ||
-        !_scrollController.hasClients) {
+        !_scrollController.hasClients ||
+        (oldColumns == columns && (oldStride - rowStride).abs() < 0.01)) {
       return;
     }
-    final rows = _scrollController.offset / oldStride;
-    final target = rows * oldColumns / columns * rowStride;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.jumpTo(
-        target.clamp(0.0, _scrollController.position.maxScrollExtent),
-      );
-    });
+    // Only what lies past the header and folders scales with the rows.
+    final sliver = _itemsSliverKey.currentContext?.findRenderObject();
+    final lead = sliver is RenderSliver
+        ? sliver.constraints.precedingScrollExtent
+        : 0.0;
+    final position = _scrollController.position;
+    if (position.pixels <= lead) return;
+    position.correctPixels(
+      lead +
+          (position.pixels - lead) /
+              oldStride *
+              oldColumns /
+              columns *
+              rowStride,
+    );
   }
 
   bool _onScroll(ScrollNotification n) {
@@ -2762,6 +2805,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
       );
     }
     widget.keyboardFocusEpoch.removeListener(_onKeyboardNavigate);
+    _cardWidth.removeListener(_onCardWidth);
     _scrollController.dispose();
     super.dispose();
   }
@@ -2816,18 +2860,18 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           constraints.maxWidth - (horizontalPadding * 2),
         );
 
-        final videoCrossAxisCount = math.max(
-          1,
-          ((availableWidth + gridSpacing) /
-                  (controller.cardMinWidth + gridSpacing))
-              .floor(),
-        );
+        _availableWidth = availableWidth;
+        _spacing = gridSpacing;
+        final videoCrossAxisCount = _columnsFor(availableWidth);
+        _gridColumns = videoCrossAxisCount;
         controller.updateGridCrossAxisCount(videoCrossAxisCount);
 
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        double snap(double v) => (v * dpr).roundToDouble() / dpr;
         final actualVideoCardWidth =
             (availableWidth - gridSpacing * (videoCrossAxisCount - 1)) /
             videoCrossAxisCount;
-        final videoThumbHeight = actualVideoCardWidth * 9 / 16;
+        final videoThumbHeight = snap(actualVideoCardWidth * 9 / 16);
         final hasAnyTags = controller.browser.anyFileHasTags;
         final textScaleFactor = math.max(
           1.0,
@@ -2848,8 +2892,18 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                 ? math.max(videoMetaHeight, folderMetaHeight)
                 : videoMetaHeight);
 
-        if (controller.viewMode != GalleryViewMode.list) {
-          _reanchor(videoCrossAxisCount, videoCardExtent + gridSpacing);
+        final asList = controller.viewMode == GalleryViewMode.list;
+        _reanchor(
+          asList ? 1 : videoCrossAxisCount,
+          asList ? density.listRowHeight : videoCardExtent + gridSpacing,
+        );
+        // New search results start at the top.
+        final search = controller.query.searchQuery;
+        if (search != _search && !controller.isLoadingVideos) {
+          _search = search;
+          if (_scrollController.hasClients) {
+            _scrollController.position.correctPixels(0);
+          }
         }
 
         final folderCrossAxisCount = math.max(
@@ -2862,7 +2916,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
             (availableWidth - gridSpacing * (folderCrossAxisCount - 1)) /
             folderCrossAxisCount;
         final folderCardExtent =
-            (actualFolderCardWidth * 9 / 16) + folderMetaHeight;
+            snap(actualFolderCardWidth * 9 / 16) + folderMetaHeight;
 
         final selection = controller.selection;
         final listMode = controller.viewMode == GalleryViewMode.list;
@@ -4890,6 +4944,12 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
     }
   }
 
+  late final CurvedAnimation _travel = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInOutCubic,
+  );
+
   final GlobalKey _childKey = GlobalKey();
   double? _fullWidth;
 
@@ -4919,9 +4979,7 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
   /// How much of the sidebar shows, 0 hidden to 1 docked, on the slot's curve.
   double get reveal => _reveal;
 
-  double get _reveal => widget.collapsed
-      ? Curves.easeInOutCubic.transform(_controller.value)
-      : Curves.easeOutCubic.transform(_controller.value);
+  double get _reveal => _travel.value;
 
   /// How much wider the slot is now than it will be once settled; negative
   /// while it is still opening.
@@ -4950,6 +5008,7 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
 
   @override
   void dispose() {
+    _travel.dispose();
     _controller.dispose();
     super.dispose();
   }

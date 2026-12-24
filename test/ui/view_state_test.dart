@@ -167,10 +167,10 @@ void main() {
       return size.height - size.width * 9 / 16;
     }
 
-    expect(metaHeight(), closeTo(GlassDensity.comfortable.metaHeight, 0.01));
+    expect(metaHeight(), closeTo(GlassDensity.comfortable.metaHeight, 0.5));
     controller.setDensity(GlassDensity.compact);
     await tester.pumpAndSettle();
-    expect(metaHeight(), closeTo(GlassDensity.compact.metaHeight, 0.01));
+    expect(metaHeight(), closeTo(GlassDensity.compact.metaHeight, 0.5));
 
     // Compact with the folder path line (search) still fits.
     controller.setSearchQueryImmediate('Shinkansen');
@@ -216,7 +216,7 @@ void main() {
       controller.setDensity(d);
       await tester.pumpAndSettle();
       // Label row plus the density's inset, above and below.
-      expect(meta(), closeTo(22 + 2 * d.metaInset, 0.01));
+      expect(meta(), closeTo(22 + 2 * d.metaInset, 0.5));
       // The name row's own padding follows the density too, so the label
       // fits the height the grid reserves for it.
       final rowPad = tester

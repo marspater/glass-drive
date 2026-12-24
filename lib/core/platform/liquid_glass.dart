@@ -593,7 +593,8 @@ class _LiquidGlassLayer extends BackdropFilterLayer
   // the backdrop shows under it. The shader keeps its lookups inside the
   // surface, where the engine has frosted the input, so no unfrosted
   // patch shows through at the rim.
-  _LiquidGlassLayer(this._shader, {this.shadow = false});
+  _LiquidGlassLayer(this._shader, {this.shadow = false})
+    : super(blendMode: shadow ? BlendMode.srcOver : BlendMode.src);
 
   final ui.FragmentShader _shader;
 

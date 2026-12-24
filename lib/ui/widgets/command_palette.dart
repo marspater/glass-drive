@@ -527,7 +527,7 @@ class _CommandPaletteRow extends StatelessWidget {
       onTap: enabled ? onTap : null,
       child: MouseRegion(
         cursor: SystemMouseCursors.basic,
-        onEnter: (_) => onHover(),
+        onHover: (_) => onHover(),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,

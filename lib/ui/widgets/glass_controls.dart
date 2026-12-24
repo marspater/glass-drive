@@ -885,12 +885,17 @@ class GlassPill extends StatelessWidget {
       pressScale: isIconOnly
           ? GlassMotion.pressScaleIcon
           : GlassMotion.pressScale,
-      builder: (context, hovered, _) {
+      builder: (context, hovered, pressed) {
         hovered = hovered && !disabled;
+        pressed = pressed && !disabled;
         final Color fill;
         final Color border;
         if (prominent) {
-          fill = hovered ? Color.lerp(fillColor, onFill, 0.08)! : fillColor;
+          fill = pressed
+              ? _lit(fillColor, -0.14)
+              : hovered
+              ? Color.lerp(fillColor, onFill, 0.08)!
+              : fillColor;
           border = GlassMedia.hairline;
         } else if (isActive && activeFill) {
           fill = palette.accentSoft;
@@ -899,7 +904,11 @@ class GlassPill extends StatelessWidget {
           fill = Colors.transparent;
           border = Colors.transparent;
         } else {
-          fill = hovered ? palette.controlHoverSurface : palette.controlSurface;
+          fill = pressed
+              ? palette.strongHairline
+              : hovered
+              ? palette.controlHoverSurface
+              : palette.controlSurface;
           border =
               tint?.withValues(alpha: hovered ? 0.6 : 0.4) ??
               (hovered ? palette.strongHairline : palette.hairlineBorder);
@@ -2443,6 +2452,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                             )
                           : BackdropFilter(
                               filter: _scrimBlur,
+                              blendMode: BlendMode.src,
                               child: ColoredBox(
                                 color: GlassMedia.scrimSoft.withValues(
                                   alpha: GlassMedia.scrimSoft.a * opacity,

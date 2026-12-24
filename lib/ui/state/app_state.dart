@@ -320,12 +320,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   DriveStorageQuota? _driveQuota;
   DuplicateScanResult? _duplicateScan;
   bool _isLoadingDuplicates = false;
+  bool _duplicatesLoadFailed = false;
   final Set<String> _hashCheckQueuedGroupIds = <String>{};
   StorageAnalyticsReport? _storageAnalytics;
   List<StorageSnapshot> _storageSnapshots = const <StorageSnapshot>[];
   bool _isLoadingAnalytics = false;
+  bool _analyticsLoadFailed = false;
   CleanupReport? _cleanupReport;
   bool _isLoadingCleanup = false;
+  bool _cleanupLoadFailed = false;
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
@@ -430,12 +433,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _lastBulkRenameInverse!.isNotEmpty &&
       (_lastBulkRenameBatchId == null ||
           fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
-  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(
-    <BrowserTabState>[for (final b in _browsers) b.toTabState()],
-  );
+  List<BrowserTabState> get tabs =>
+      List<BrowserTabState>.unmodifiable(<BrowserTabState>[
+        for (final b in _browsers) b.toTabState(includeTransient: false),
+      ]);
   int get activeTabIndex =>
       _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
-  BrowserTabState get activeTab => browser.toTabState();
+  BrowserTabState get activeTab => browser.toTabState(includeTransient: false);
   bool get canReopenClosedTab => _closedTabs.isNotEmpty;
   bool get isAppInBackground =>
       _appLifecycleState == AppLifecycleState.inactive ||
@@ -471,14 +475,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   DriveStorageQuota? get driveQuota => _driveQuota;
   DuplicateScanResult? get duplicateScan => _duplicateScan;
   bool get isLoadingDuplicates => _isLoadingDuplicates;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get duplicatesLoadFailed => _duplicatesLoadFailed;
   Set<String> get hashCheckQueuedGroupIds =>
       Set<String>.unmodifiable(_hashCheckQueuedGroupIds);
   StorageAnalyticsReport? get storageAnalytics => _storageAnalytics;
   List<StorageSnapshot> get storageSnapshots =>
       List<StorageSnapshot>.unmodifiable(_storageSnapshots);
   bool get isLoadingAnalytics => _isLoadingAnalytics;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get analyticsLoadFailed => _analyticsLoadFailed;
   CleanupReport? get cleanupReport => _cleanupReport;
   bool get isLoadingCleanup => _isLoadingCleanup;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get cleanupLoadFailed => _cleanupLoadFailed;
 
   FileOperationsService? get fileOps => _files?.ops;
   UploadService? get uploads => _files?.uploads;
@@ -4767,6 +4780,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final result = await libraryService.scanDuplicates();
       if (_disposed || token != _duplicatesToken) return;
       _duplicateScan = result;
+      _duplicatesLoadFailed = false;
       final groupIds = <String>{for (final g in result.groups) g.id};
       _hashCheckQueuedGroupIds.retainAll(groupIds);
       if (notifyOnComplete) {
@@ -4785,6 +4799,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _duplicatesToken) _duplicatesLoadFailed = true;
       if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
     } finally {
       if (!_disposed && token == _duplicatesToken) {
@@ -4830,6 +4845,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final report = results[0]! as StorageAnalyticsReport;
       final snaps = results[1]! as List<StorageSnapshot>;
       _storageAnalytics = report;
+      _analyticsLoadFailed = false;
       _storageSnapshots = snaps;
       if (report.quota != null) {
         _driveQuota = report.quota;
@@ -4847,6 +4863,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _analyticsToken) _analyticsLoadFailed = true;
       if (!_disposed) {
         showToast('Could not load storage analytics: $e', isError: true);
       }
@@ -4869,6 +4886,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (_disposed || token != _cleanupToken) return;
       _cleanupReport = report;
+      _cleanupLoadFailed = false;
       if (notifyOnComplete) {
         showToast(
           'Cleanup suggestions refreshed',
@@ -4882,6 +4900,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _cleanupToken) _cleanupLoadFailed = true;
       if (!_disposed) {
         showToast('Could not load cleanup suggestions: $e', isError: true);
       }

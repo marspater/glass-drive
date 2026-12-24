@@ -108,22 +108,28 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('menus are re-sent on a selection change, not on ticks', (
-    tester,
-  ) async {
-    final GalleryController controller;
-    try {
-      final FakeDriveLibraryService lib;
-      (lib, controller) = await startDownload(tester);
-      await tick(tester, lib);
-    } finally {
-      debugOnRebuildDirtyWidget = null;
-    }
-    expect(setMenus, 0);
+  testWidgets(
+    'menus are re-sent when a selection ends, not on ticks or moves',
+    (tester) async {
+      final GalleryController controller;
+      try {
+        final FakeDriveLibraryService lib;
+        (lib, controller) = await startDownload(tester);
+        await tick(tester, lib);
+      } finally {
+        debugOnRebuildDirtyWidget = null;
+      }
+      expect(setMenus, 0);
 
-    await tester.tap(find.byKey(const Key('video_card_vid_root_portrait')));
-    await tester.pumpAndSettle();
-    expect(controller.selectedVideo?.id, 'vid_root_portrait');
-    expect(setMenus, 1);
-  });
+      await tester.tap(find.byKey(const Key('video_card_vid_root_portrait')));
+      await tester.pumpAndSettle();
+      expect(controller.selectedVideo?.id, 'vid_root_portrait');
+      // Another file, same enabled items: nothing to send.
+      expect(setMenus, 0);
+
+      controller.clearSelection();
+      await tester.pumpAndSettle();
+      expect(setMenus, 1);
+    },
+  );
 }

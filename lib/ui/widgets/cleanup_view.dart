@@ -117,6 +117,7 @@ class CleanupView extends StatefulWidget {
     this.onTrashTransientArtifacts,
     this.onRequestTrashConfirmation,
     this.isLoading = false,
+    this.loadFailed = false,
     this.isRefreshing = false,
     this.isClearingVfs = false,
     this.isClearingThumbs = false,
@@ -144,6 +145,9 @@ class CleanupView extends StatefulWidget {
   })?
   onRequestTrashConfirmation;
   final bool isLoading;
+
+  /// The last load failed: say so and offer a retry.
+  final bool loadFailed;
   final bool isRefreshing;
   final bool isClearingVfs;
   final bool isClearingThumbs;

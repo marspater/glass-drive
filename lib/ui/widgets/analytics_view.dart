@@ -142,6 +142,7 @@ class AnalyticsView extends StatefulWidget {
     super.key,
     required this.data,
     this.isLoading = false,
+    this.loadFailed = false,
     this.isRefreshing = false,
     this.onSyncNow,
     this.onRefresh,
@@ -151,6 +152,9 @@ class AnalyticsView extends StatefulWidget {
 
   final StorageAnalyticsData? data;
   final bool isLoading;
+
+  /// The last load failed: say so and offer a retry.
+  final bool loadFailed;
   final bool isRefreshing;
   final VoidCallback? onSyncNow;
   final VoidCallback? onRefresh;

@@ -211,12 +211,15 @@ class GalleryController extends ChangeNotifier {
   DriveStorageQuota? get driveQuota => app.driveQuota;
   DuplicateScanResult? get duplicateScan => app.duplicateScan;
   bool get isLoadingDuplicates => app.isLoadingDuplicates;
+  bool get duplicatesLoadFailed => app.duplicatesLoadFailed;
   Set<String> get hashCheckQueuedGroupIds => app.hashCheckQueuedGroupIds;
   StorageAnalyticsReport? get storageAnalytics => app.storageAnalytics;
   List<StorageSnapshot> get storageSnapshots => app.storageSnapshots;
   bool get isLoadingAnalytics => app.isLoadingAnalytics;
+  bool get analyticsLoadFailed => app.analyticsLoadFailed;
   CleanupReport? get cleanupReport => app.cleanupReport;
   bool get isLoadingCleanup => app.isLoadingCleanup;
+  bool get cleanupLoadFailed => app.cleanupLoadFailed;
   String? get loadError => app.initError ?? browser.loadError ?? app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 

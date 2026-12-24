@@ -600,6 +600,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   func windowWillEnterFullScreen(_ notification: Notification) {
     saveFrameNow()
     isInFullScreenTransition = true
+    toolbar?.isVisible = false
   }
 
   func windowDidEnterFullScreen(_ notification: Notification) {
@@ -614,6 +615,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
+    toolbar?.isVisible = true
     isInFullScreenTransition = false
     installTitlebarFrameObserver()
     publishWindowState()
@@ -624,6 +626,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   // A failed transition sends no "did", which would stop frame saves for good.
   func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    toolbar?.isVisible = true
     isInFullScreenTransition = false
   }
 

@@ -340,6 +340,7 @@ class DuplicatesView extends StatefulWidget {
     required this.onMoveToTrash,
     this.onRequestTrashConfirmation,
     this.isLoading = false,
+    this.loadFailed = false,
     this.isRescanning = false,
     this.trashProgress,
     this.lastSynced,
@@ -360,6 +361,9 @@ class DuplicatesView extends StatefulWidget {
   })?
   onRequestTrashConfirmation;
   final bool isLoading;
+
+  /// The last load failed: say so and offer a retry.
+  final bool loadFailed;
   final bool isRescanning;
   final ({int done, int total, String label})? trashProgress;
   final String? lastSynced;

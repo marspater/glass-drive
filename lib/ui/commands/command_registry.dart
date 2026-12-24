@@ -86,7 +86,7 @@ class AppCommand {
 @immutable
 class CommandMenuState {
   const CommandMenuState({
-    required this.selectedVideoId,
+    required this.hasVideo,
     required this.hasSelection,
     required this.hasFileSelected,
     required this.singleFolderSelected,
@@ -147,7 +147,7 @@ class CommandMenuState {
         .map((sf) => '${sf.id}:${sf.name}')
         .join('|');
     return CommandMenuState(
-      selectedVideoId: selected?.id,
+      hasVideo: selected != null,
       hasSelection: hasSelection,
       hasFileSelected: files.isNotEmpty,
       singleFolderSelected:
@@ -193,7 +193,7 @@ class CommandMenuState {
     );
   }
 
-  final String? selectedVideoId;
+  final bool hasVideo;
   final bool hasSelection;
   final bool hasFileSelected;
   final bool singleFolderSelected;
@@ -241,7 +241,7 @@ class CommandMenuState {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is CommandMenuState &&
-        other.selectedVideoId == selectedVideoId &&
+        other.hasVideo == hasVideo &&
         other.hasSelection == hasSelection &&
         other.hasFileSelected == hasFileSelected &&
         other.singleFolderSelected == singleFolderSelected &&
@@ -282,7 +282,7 @@ class CommandMenuState {
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
-    selectedVideoId,
+    hasVideo,
     hasSelection,
     hasFileSelected,
     singleFolderSelected,
@@ -618,7 +618,7 @@ class CommandRegistry {
 
   List<AppCommand> _buildCommands(CommandMenuState state) {
     final hasSel = state.hasSelection;
-    final hasFile = state.selectedVideoId != null;
+    final hasFile = state.hasVideo;
     final canOpen =
         hasFile ||
         (state.singleFolderSelected && state.scope != LibraryScope.trash);
@@ -1306,7 +1306,7 @@ class CommandRegistry {
 
   List<PlatformMenu> _buildPlatformMenus(CommandMenuState state) {
     final hasSel = state.hasSelection;
-    final hasFile = state.selectedVideoId != null;
+    final hasFile = state.hasVideo;
     final canOpen =
         hasFile ||
         (state.singleFolderSelected && state.scope != LibraryScope.trash);

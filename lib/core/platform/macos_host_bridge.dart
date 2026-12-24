@@ -36,7 +36,12 @@ const ValueListenable<bool> _alwaysFalseListenable = _StaticFalseListenable();
 Widget _frost(ImageFilter filter, Widget child, {bool enabled = true}) =>
     _perfNoFrost
     ? child
-    : BackdropFilter(enabled: enabled, filter: filter, child: child);
+    : BackdropFilter(
+        enabled: enabled,
+        filter: filter,
+        blendMode: BlendMode.src,
+        child: child,
+      );
 
 class MacosHostBridge implements HostPlatformBridge {
   MacosHostBridge() {

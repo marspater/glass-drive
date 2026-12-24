@@ -991,23 +991,18 @@ class _CombinatorSegmented extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segWidth = MediaQuery.textScalerOf(context)
-        .scale(116)
-        .clamp(116.0, 200.0);
-    return SizedBox(
-      width: segWidth,
-      child: GlassSegmentedControl<SmartRuleCombinator>(
-        compact: true,
-        selected: value,
-        onChanged: onChanged,
-        options: <GlassSegmentOption<SmartRuleCombinator>>[
-          for (final item in SmartRuleCombinator.values)
-            GlassSegmentOption<SmartRuleCombinator>(
-              value: item,
-              label: item.label,
-            ),
-        ],
-      ),
+    return GlassSegmentedControl<SmartRuleCombinator>(
+      compact: true,
+      expand: false,
+      selected: value,
+      onChanged: onChanged,
+      options: <GlassSegmentOption<SmartRuleCombinator>>[
+        for (final item in SmartRuleCombinator.values)
+          GlassSegmentOption<SmartRuleCombinator>(
+            value: item,
+            label: item.label,
+          ),
+      ],
     );
   }
 }

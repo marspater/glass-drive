@@ -647,16 +647,10 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 
 /// Builds Light and Dark [ThemeData] calibrated for macOS 27 Display P3 Liquid Glass.
 abstract final class DriveGlassTheme {
-  static const String displayFont = '.SF Pro Display';
-  static const String textFont = '.SF Pro Text';
-  static const String monoFont = 'SF Mono';
-  static const List<String> fontFallback = <String>[
-    '.SF Pro Text',
-    '.SF Pro Display',
-    '-apple-system',
-    'SF Pro',
-    'Helvetica Neue',
-  ];
+  static const String displayFont = '.AppleSystemUIFont';
+  static const String textFont = '.AppleSystemUIFont';
+  static const String monoFont = '.AppleSystemUIFontMonospaced';
+  static const List<String> fontFallback = <String>['Helvetica Neue'];
   static const List<String> monoFallback = <String>['Menlo', 'monospace'];
 
   static ThemeData build({
