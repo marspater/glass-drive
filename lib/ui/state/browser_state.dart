@@ -946,6 +946,9 @@ class BrowserState extends ChangeNotifier {
   void setViewMode(GalleryViewMode mode) {
     if (_viewMode == mode) return;
     _viewMode = mode;
+    // Pixel offsets do not carry over to the other layout: the views not on
+    // screen open at the top. The grid re-anchors the one that is.
+    scrollOffsets.removeWhere((key, _) => key != viewKey);
     _notify();
     app.saveViewPrefsSoon();
   }

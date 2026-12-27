@@ -40,13 +40,14 @@ void main() {
   Future<void> pumpShell(
     WidgetTester tester, {
     Size size = const Size(1440, 900),
+    FakeDriveLibraryService? library,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     contexts.clear();
     runs.clear();
-    lib = FakeDriveLibraryService();
+    lib = library ?? FakeDriveLibraryService();
     host = FakeHostPlatformBridge();
     runner = FakeRunner('download', (t, ctx) {
       contexts[t.id] = ctx;
@@ -314,6 +315,65 @@ void main() {
     await settle(tester);
     expect(syncing, findsOneWidget);
     expect(button().onTap, isNull);
+  });
+
+  testWidgets('23: a sync asked for during a quiet check runs after it', (
+    tester,
+  ) async {
+    final recorder = _SyncRecorder();
+    await pumpShell(tester, library: recorder);
+    recorder.retries.clear();
+    lib.emitSyncStatus(
+      const SyncStatus(running: true, phase: SyncPhase.listing, quiet: true),
+    );
+    await settle(tester);
+    await c.app.triggerSync(announce: false);
+    expect(c.toasts, isEmpty);
+    await c.triggerSync(retryFailed: true);
+    await c.triggerSync();
+    expect(recorder.retries, isEmpty);
+
+    lib.emitSyncStatus(const SyncStatus(phase: SyncPhase.done, quiet: true));
+    await settle(tester);
+    expect(recorder.retries, <bool>[true]);
+    // Let the done banner's auto-dismiss timer finish.
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a retry asked for during a sync runs after it', (tester) async {
+    final recorder = _SyncRecorder();
+    await pumpShell(tester, library: recorder);
+    recorder.retries.clear();
+    lib.emitSyncStatus(
+      const SyncStatus(running: true, phase: SyncPhase.listing),
+    );
+    await settle(tester);
+    await c.triggerSync(retryFailed: true);
+    expect(recorder.retries, isEmpty);
+
+    lib.emitSyncStatus(const SyncStatus(phase: SyncPhase.done));
+    await settle(tester);
+    expect(recorder.retries, <bool>[true]);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a retry is kept while another sync is still starting', (
+    tester,
+  ) async {
+    final recorder = _SyncRecorder();
+    await pumpShell(tester, library: recorder);
+    recorder.retries.clear();
+    final gate = recorder.gate = Completer<void>();
+    final starting = c.triggerSync();
+    await c.triggerSync(retryFailed: true);
+    recorder.gate = null;
+    gate.complete();
+    await starting;
+
+    lib.emitSyncStatus(const SyncStatus(phase: SyncPhase.done));
+    await settle(tester);
+    expect(recorder.retries, <bool>[false, true]);
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('24: a sync failure the banner shows is not in the card', (
@@ -600,4 +660,17 @@ void main() {
     await settle(tester);
     expect(height(), GlassSidebar.trafficLightTopClearance);
   });
+}
+
+class _SyncRecorder extends FakeDriveLibraryService {
+  final List<bool> retries = <bool>[];
+
+  @override
+  Future<bool> startSync({bool retryFailed = false}) async {
+    retries.add(retryFailed);
+    await gate?.future;
+    return super.startSync(retryFailed: retryFailed);
+  }
+
+  Completer<void>? gate;
 }

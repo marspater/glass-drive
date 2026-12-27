@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../data/bulk_rename_engine.dart';
@@ -18,18 +19,23 @@ class BulkRenameDialog extends StatefulWidget {
     super.key,
     required this.files,
     required this.hostBridge,
+    required this.onLoadSiblingNames,
     required this.onPreview,
     required this.onExecute,
     required this.onUndo,
     required this.canUndo,
     required this.onClose,
+    this.libraryRevision,
   });
 
   final List<DriveFile> files;
   final HostPlatformBridge hostBridge;
+  final Future<Map<String, Set<String>>> Function(List<DriveFile> files)
+  onLoadSiblingNames;
   final List<BulkRenamePreviewItem> Function(
     List<DriveFile> files,
     BulkRenameRule rule,
+    Map<String, Set<String>> siblingNames,
   )
   onPreview;
   final Future<bool> Function(List<({String fileId, String newName})> renames)
@@ -39,6 +45,9 @@ class BulkRenameDialog extends StatefulWidget {
   final Future<bool> Function() onUndo;
   final bool canUndo;
   final VoidCallback onClose;
+
+  /// A new object means the library changed, so sibling names are reread.
+  final Object? libraryRevision;
 
   @override
   State<BulkRenameDialog> createState() => _BulkRenameDialogState();
@@ -67,10 +76,18 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   List<BulkRenamePreviewItem> _previewItems = const <BulkRenamePreviewItem>[];
   Timer? _previewDebounce;
 
+  /// Null while loading or after a failed load: no preview, so no rename.
+  Map<String, Set<String>>? _siblingNames;
+  bool _siblingLoadFailed = false;
+
+  /// True while the names on show may be out of date: no rename meanwhile.
+  bool _siblingsStale = false;
+  int _siblingLoad = 0;
+
   @override
   void initState() {
     super.initState();
-    _previewItems = widget.onPreview(widget.files, _currentRule());
+    unawaited(_loadSiblingNames());
     for (final ctrl in <TextEditingController>[
       _findCtrl,
       _replaceCtrl,
@@ -87,7 +104,51 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   @override
   void didUpdateWidget(covariant BulkRenameDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Refreshed names keep the loaded siblings; other files or folders do not.
+    Set<(String, String?)> places(List<DriveFile> files) => {
+      for (final f in files) (f.id, f.parentId),
+    };
+    if (!setEquals(places(oldWidget.files), places(widget.files))) {
+      unawaited(_loadSiblingNames());
+      return;
+    }
     if (!listEquals(oldWidget.files, widget.files)) _recomputePreview();
+    if (!identical(oldWidget.libraryRevision, widget.libraryRevision)) {
+      unawaited(_loadSiblingNames(keepCurrent: true));
+    }
+  }
+
+  /// [keepCurrent] leaves the loaded names in use until the new ones arrive.
+  Future<void> _loadSiblingNames({bool keepCurrent = false}) async {
+    final load = ++_siblingLoad;
+    _siblingLoadFailed = false;
+    _siblingsStale = true;
+    if (!keepCurrent) {
+      _siblingNames = null;
+      _recomputePreview();
+    }
+    try {
+      final names = await widget.onLoadSiblingNames(widget.files);
+      if (!mounted || load != _siblingLoad) return;
+      setState(() {
+        _siblingNames = names;
+        _siblingsStale = false;
+        _recomputePreview();
+      });
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'BulkRenameDialog',
+        'Loading sibling names failed',
+        e,
+        st,
+      );
+      if (!mounted || load != _siblingLoad) return;
+      setState(() {
+        _siblingNames = null;
+        _siblingLoadFailed = true;
+        _recomputePreview();
+      });
+    }
   }
 
   @override
@@ -123,8 +184,8 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
     _schedulePreview();
   }
 
-  // The preview runs a sibling query and the user's regex per file, so it is
-  // kept out of build() and coalesced while typing.
+  // The preview runs the user's regex per file, so it is kept out of build()
+  // and coalesced while typing.
   void _schedulePreview() {
     _previewDebounce?.cancel();
     _previewDebounce = Timer(GlassAmbientMotion.debounce, () {
@@ -135,7 +196,10 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   void _recomputePreview() {
     _previewDebounce?.cancel();
     _previewDebounce = null;
-    _previewItems = widget.onPreview(widget.files, _currentRule());
+    final names = _siblingNames;
+    _previewItems = names == null
+        ? const <BulkRenamePreviewItem>[]
+        : widget.onPreview(widget.files, _currentRule(), names);
   }
 
   BulkRenameRule _currentRule() {
@@ -191,6 +255,8 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
     });
     final ok = await widget.onUndo();
     if (!mounted) return;
+    // The undone batch may be other files, whose names are siblings here.
+    if (ok) unawaited(_loadSiblingNames());
     setState(() {
       _undoing = false;
       _statusIsError = !ok;
@@ -285,7 +351,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   /// Return sends the dialog's default action: rename, when the preview
   /// holds valid changes and nothing else is running.
   void _submit(String _) {
-    if (_executing || _undoing) return;
+    if (_executing || _undoing || _siblingsStale) return;
     final items = _previewItems;
     if (items.any((i) => !i.isValid)) return;
     if (!items.any((i) => i.isValid && i.hasChanged)) return;
@@ -301,7 +367,11 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
         .where((i) => i.isValid && i.hasChanged)
         .length;
     final canExecute =
-        !_executing && !_undoing && invalidCount == 0 && changedCount > 0;
+        !_executing &&
+        !_undoing &&
+        !_siblingsStale &&
+        invalidCount == 0 &&
+        changedCount > 0;
     final showUndo = widget.canUndo || _completedOnce;
 
     return Semantics(
@@ -722,6 +792,37 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                             ),
                     ),
                   ),
+                  if (_siblingNames == null) ...<Widget>[
+                    const SizedBox(height: GlassSpace.sm),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _siblingLoadFailed
+                                  ? 'Could not check existing names.'
+                                  : 'Checking existing names…',
+                              style: GlassText.callout(
+                                color: _siblingLoadFailed
+                                    ? palette.statusRed
+                                    : palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_siblingLoadFailed)
+                          GlassPill(
+                            key: const Key('bulk_rename_retry_button'),
+                            label: 'Retry',
+                            action: true,
+                            onTap: () => setState(() {
+                              unawaited(_loadSiblingNames());
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
                   if (_statusMessage != null) ...<Widget>[
                     const SizedBox(height: GlassSpace.sm),
                     Semantics(

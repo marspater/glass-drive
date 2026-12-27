@@ -508,7 +508,8 @@ void main() {
             (bridge) => BulkRenameDialog(
               files: <DriveFile>[_file('a')],
               hostBridge: bridge,
-              onPreview: (_, _) => const [],
+              onLoadSiblingNames: (_) async => const {},
+              onPreview: (_, _, _) => const [],
               onExecute: (_) async => true,
               onUndo: () async => true,
               canUndo: false,

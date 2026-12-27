@@ -77,19 +77,40 @@ FileServices buildFileServices({
         throw StateError('Could not move the existing item to Trash');
       }
     },
-    restoreExisting: (ids) async {
-      // evenIfLive: the index may show the item live while Drive has it in
-      // the Trash (the trash landed, its settle did not).
-      final op = await ops.restore(ids, undoable: false, evenIfLive: true);
-      if (!await op.settled) {
-        throw StateError('Could not restore replaced items from Trash');
-      }
-    },
+    restoreExisting: (ids) => restoreReplaced(ops, drive, ids),
     onMessage: (m) => c.showToast(m, isError: true),
     kickSync: kickSync,
     rc: rc,
   );
   return (ops: ops, uploads: uploads, drive: drive);
+}
+
+/// Puts the originals of a failed upload Replace back from the Trash, each on
+/// its own. One Drive no longer has is finished; any other failure throws once
+/// the rest were tried, so the caller retries.
+Future<void> restoreReplaced(
+  FileOperationsService ops,
+  DriveApiClient drive,
+  List<String> ids,
+) async {
+  var failed = false;
+  for (final id in ids) {
+    try {
+      // evenIfLive: the index may show the item live while Drive has it in
+      // the Trash (the trash landed, its settle did not).
+      final op = await ops.restore([id], undoable: false, evenIfLive: true);
+      if (await op.settled) continue;
+    } on FileOpException catch (e) {
+      AppLogger.instance.warn('AppBootstrap', 'Could not restore $id', e);
+    }
+    try {
+      if (await drive.get(id) == null) continue;
+    } on DriveWriteError catch (e) {
+      AppLogger.instance.warn('AppBootstrap', 'Could not ask about $id', e);
+    }
+    failed = true;
+  }
+  if (failed) throw StateError('Could not restore replaced items from Trash');
 }
 
 /// What Settings > Diagnostics reads in the real app. [tokens] is read when

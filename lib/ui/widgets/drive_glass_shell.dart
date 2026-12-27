@@ -1763,11 +1763,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       activeModal = BulkRenameDialog(
         files: _bulkRenameTargets(controller),
         hostBridge: widget.hostBridge,
+        onLoadSiblingNames: controller.loadSiblingNames,
         onPreview: controller.previewBulkRename,
         onExecute: controller.executeBulkRename,
         onUndo: controller.undoLastBulkRename,
         canUndo: controller.canUndoBulkRename,
         onClose: _closeBulkRenameDialog,
+        libraryRevision: controller.browser.queryResult,
       );
     } else if (controller.settingsOpen) {
       modalKey = 'settings';
@@ -2968,7 +2970,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         final asList = controller.viewMode == GalleryViewMode.list;
         _reanchor(
           asList ? 1 : videoCrossAxisCount,
-          asList ? density.listRowHeight : videoCardExtent + gridSpacing,
+          asList
+              ? scaledRowExtent(context, density.listRowHeight)
+              : videoCardExtent + gridSpacing,
         );
         // New search results start at the top.
         final search = controller.query.searchQuery;
@@ -3245,8 +3249,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             sliver: listMode
                                 ? SliverFixedExtentList(
                                     key: const Key('gallery_skeleton'),
-                                    itemExtent:
-                                        density.listRowHeight * textScaleFactor,
+                                    itemExtent: scaledRowExtent(
+                                      context,
+                                      density.listRowHeight,
+                                    ),
                                     delegate: SliverChildBuilderDelegate(
                                       (context, _) => const Center(
                                         child: GlassShimmerBox(

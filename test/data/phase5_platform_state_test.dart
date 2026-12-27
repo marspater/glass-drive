@@ -151,6 +151,33 @@ void main() {
       expect(relinked, isNotNull);
       expect(relinked!.id, 'f1');
     });
+
+    test('relinking a touched file by path keeps an md5 baseline', () async {
+      final db = openLibraryDatabase(dbPath);
+      ensureLibrarySchema(db);
+      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root_1')");
+      final file = File(p.join(mountDir, 'touched.mp4'))
+        ..writeAsBytesSync(List<int>.filled(64, 7));
+      db.execute(
+        'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, size, '
+        "modified_time, md5) VALUES('f1', 'touched.mp4', 'root_1', "
+        "'touched.mp4', 1, 64, '2020-01-01T00:00:00Z', 'stale')",
+      );
+      db.close();
+      final service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        mountDirPath: mountDir,
+        // No /sbin/md5 on the Linux runner.
+        localDigest: (_) => 'fresh',
+      );
+      await service.initialize();
+      addTearDown(service.dispose);
+
+      final relinked = await service.relinkLocalFile(file.path);
+
+      expect(relinked!.md5, 'fresh');
+    });
   });
 
   group('GalleryController Phase 5 behaviors', () {

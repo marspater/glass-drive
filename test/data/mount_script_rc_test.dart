@@ -761,6 +761,67 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       expect(log.readAsLinesSync(), contains('bootout'));
     });
 
+    MacosMountController unreadableCount() => MacosMountController(
+      homeDir: home.path,
+      mountBinary: c.mountBinary,
+      launchctlBinary: c.launchctlBinary,
+      pendingVfsUploads: () async => throw const SocketException('down'),
+    );
+
+    test('eject refuses a dirty cache when the count cannot be read', () async {
+      marker.writeAsStringSync('');
+      File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/x.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Dirty":true}');
+      final status = await unreadableCount().unmount();
+      expect(status.error, contains('still being written'));
+      expect(log.readAsLinesSync(), isNot(contains('bootout')));
+    });
+
+    File meta(String name) =>
+        File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/$name')
+          ..createSync(recursive: true);
+
+    test('another remote\'s dirty cache does not block eject', () async {
+      marker.writeAsStringSync('');
+      meta('clean.mov').writeAsStringSync('{"Dirty":false}');
+      File('${home.path}/Library/Caches/rclone/vfsMeta/other/x.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Dirty":true}');
+      await unreadableCount().unmount();
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
+    test('eject refuses metadata it cannot parse', () async {
+      marker.writeAsStringSync('');
+      meta('x.mov').writeAsStringSync('{"Dirty":tr');
+      final status = await unreadableCount().unmount();
+      expect(status.error, contains('still being written'));
+      expect(log.readAsLinesSync(), isNot(contains('bootout')));
+    });
+
+    test('eject refuses metadata it cannot read', () async {
+      marker.writeAsStringSync('');
+      final file = meta('x.mov')..writeAsStringSync('{"Dirty":false}');
+      await Process.run('/bin/chmod', ['0000', file.path]);
+      final status = await unreadableCount().unmount();
+      expect(status.error, contains('Could not verify'));
+      expect(log.readAsLinesSync(), isNot(contains('bootout')));
+    });
+
+    test('a Finder .DS_Store does not block eject', () async {
+      marker.writeAsStringSync('');
+      meta('.DS_Store').writeAsBytesSync([0, 0, 0, 1, 0xff, 0xfe]);
+      await unreadableCount().unmount();
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
+    test('eject goes on with a clean cache and no upload count', () async {
+      marker.writeAsStringSync('');
+      await unreadableCount().unmount();
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
     // Reported at once means one attempt per call and an error each time, not
     // a wall-clock slice: the slice only measured how loaded the runner was.
     test('that failed is reported early and started again', () async {

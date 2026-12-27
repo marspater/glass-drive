@@ -102,6 +102,65 @@ void main() {
     expect(gridPosition(tester).pixels, saved);
   });
 
+  testWidgets(
+    'a folder last scrolled in the other view mode opens at the top',
+    (tester) async {
+      final lib = FakeDriveLibraryService(videos: manyVideos);
+      final controller = await pumpApp(tester, lib);
+      await tester.drag(
+        find.byKey(const Key('gallery_scroll_view')),
+        const Offset(0, -900),
+      );
+      await tester.pumpAndSettle();
+      expect(gridPosition(tester).pixels, greaterThan(300));
+
+      controller.navigateToFolder('folder_trips');
+      await tester.pumpAndSettle();
+      controller.setViewMode(GalleryViewMode.list);
+      await tester.pumpAndSettle();
+      controller.goBack();
+      await tester.pumpAndSettle();
+      expect(gridPosition(tester).pixels, 0);
+    },
+  );
+
+  testWidgets('icons to list keeps the top video with enlarged text', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final lib = FakeDriveLibraryService(videos: manyVideos);
+    final controller = await pumpApp(tester, lib);
+    final viewportTop = tester
+        .getTopLeft(find.byKey(const Key('gallery_scroll_view')))
+        .dy;
+
+    // Put a row well down the grid at the top of the viewport.
+    final id = controller.videos[controller.browser.gridCrossAxisCount * 7].id;
+    final card = find.byKey(Key('video_card_$id'));
+    await tester.scrollUntilVisible(
+      card,
+      300,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('gallery_scroll_view')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = gridPosition(tester);
+    position.jumpTo(position.pixels + tester.getTopLeft(card).dy - viewportTop);
+    await tester.pumpAndSettle();
+
+    controller.setViewMode(GalleryViewMode.list);
+    await tester.pumpAndSettle();
+    final row = find.byKey(Key('list_row_$id'));
+    expect(row, findsOneWidget);
+    expect(
+      tester.getTopLeft(row).dy,
+      closeTo(viewportTop, tester.getSize(row).height),
+    );
+  });
+
   testWidgets('a resized grid saves where the resize left it', (tester) async {
     final lib = FakeDriveLibraryService(videos: manyVideos);
     final controller = await pumpApp(tester, lib);

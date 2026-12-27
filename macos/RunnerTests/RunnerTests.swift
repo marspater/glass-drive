@@ -1610,6 +1610,50 @@ private func playerTestFile(_ name: String) -> URL {
     #expect(MainFlutterWindow.framesMatch(relaunched.frame, own))
   }
 
+  @MainActor
+  @Test func aStaleFillNeverReplacesTheUsersOwnSize() throws {
+    let visible = try #require(NSScreen.main).visibleFrame
+    let defaults = UserDefaults.standard
+    let key = "GlassDriveWindowFreeFrame"
+    let previous = defaults.string(forKey: key)
+    defer { defaults.set(previous, forKey: key) }
+    defaults.removeObject(forKey: key)
+    let own = NSRect(x: visible.minX + 60, y: visible.minY + 50, width: 900, height: 600)
+    let window = MainFlutterWindow(
+      contentRect: own, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true
+    )
+    window.isReleasedWhenClosed = false
+    window.setFrame(own, display: false)
+
+    window.arrange(.fill, animate: false)
+    // The Dock changed: the old fill no longer matches the screen.
+    window.setFrame(visible.insetBy(dx: 30, dy: 30), display: false)
+    window.arrange(.fill, animate: false)
+
+    #expect(defaults.string(forKey: key) == NSStringFromRect(own))
+  }
+
+  @MainActor
+  @Test func restoreIsIgnoredDuringAFullScreenTransition() throws {
+    let visible = try #require(NSScreen.main).visibleFrame
+    let defaults = UserDefaults.standard
+    let keys = ["GlassDriveWindowFrame", "GlassDriveWindowFreeFrame"]
+    let previous = keys.map { defaults.string(forKey: $0) }
+    defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+    let start = NSRect(x: visible.minX + 60, y: visible.minY + 50, width: 900, height: 600)
+    let window = MainFlutterWindow(
+      contentRect: start, styleMask: [.titled, .resizable], backing: .buffered, defer: true
+    )
+    window.isReleasedWhenClosed = false
+    window.setFrame(start, display: false)
+
+    window.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+    defaults.set(NSStringFromRect(start.offsetBy(dx: 40, dy: 30)), forKey: keys[1])
+    window.restoreWindowSize()
+
+    #expect(window.frame == start)
+  }
+
   @Test func tilesTakeHalfEachWithAGutter() {
     let minimum = NSSize(width: 843, height: 525)
     let left = WindowGeometry.frame(for: .tileLeft, in: display, minimum: minimum)

@@ -300,6 +300,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       _activeSyncIsolate?.kill(priority: Isolate.immediate);
       _activeSyncIsolate = null;
       _syncRunning = false;
+      // The killed run's statuses are ignored from here, so end it for readers.
+      if (_currentSyncStatus.running) _emitSyncStatus(const SyncStatus());
       // Picks queued under the old account must not go out under the new one.
       _hintLatest.clear();
       _ownedWriteClient?.close();
@@ -1004,8 +1006,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
-      _db.siblingNamesExcluding(ids);
+  Future<Map<String, Set<String>>> siblingNamesExcluding(
+    Set<String> ids,
+  ) async {
+    final worker = await _ensureDbWorker();
+    return worker.siblingNamesExcluding(ids);
+  }
 
   @override
   Future<List<({String fileId, String newName})>> executeBulkRename(
@@ -1146,11 +1152,24 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
               indexedTime == null ||
               snap.modifiedUtc.difference(indexedTime).inSeconds.abs() > 2;
           if (snap.size != byPath.size || timeDiff) {
+            // checkExternalEdit compares against this md5, so replace the old
+            // one rather than leave the row without a baseline.
+            final digest = _localDigest;
+            final hashed = (byPath.md5 ?? '').isEmpty
+                ? null
+                : await Isolate.run(
+                    () => _probeLocalFile(
+                      targetAbs,
+                      computeMd5: true,
+                      digest: digest,
+                    ),
+                  );
             final updateWorker = await _ensureDbWorker();
             await updateWorker.updateFileExternalMetadata(
               fileId: byPath.id,
-              size: snap.size,
-              modifiedTime: snap.modifiedUtc.toIso8601String(),
+              size: (hashed ?? snap).size,
+              modifiedTime: (hashed ?? snap).modifiedUtc.toIso8601String(),
+              md5: hashed?.md5,
             );
             return await updateWorker.findFileById(byPath.id) ?? byPath;
           }

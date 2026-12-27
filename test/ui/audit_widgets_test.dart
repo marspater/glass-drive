@@ -48,6 +48,8 @@ Widget wrap(Widget child) => MaterialApp(
   home: Scaffold(body: Center(child: child)),
 );
 
+const renamedA = 'new_a.mov';
+
 void main() {
   group('Smart Folder dialog', () {
     Future<List<SmartFolder>> pumpDialog(
@@ -155,11 +157,14 @@ void main() {
   group('Bulk Rename dialog', () {
     final fileA = file('a', 'a.mov');
     var previewCalls = 0;
+    var previewSiblings = <String, Set<String>>{};
     List<BulkRenamePreviewItem> preview(
       List<DriveFile> files,
       BulkRenameRule rule,
+      Map<String, Set<String>> siblingNames,
     ) {
       previewCalls++;
+      previewSiblings = siblingNames;
       return <BulkRenamePreviewItem>[
         for (final f in files)
           BulkRenamePreviewItem(
@@ -170,24 +175,138 @@ void main() {
       ];
     }
 
-    Widget dialog({List<DriveFile>? files, Future<bool> Function()? onUndo}) =>
-        wrap(
-          BulkRenameDialog(
-            files: files ?? <DriveFile>[fileA],
-            hostBridge: (() {
-              final h = FakeHostPlatformBridge();
-              addTearDown(h.dispose);
-              return h;
-            })(),
-            onPreview: preview,
-            onExecute: (_) async => true,
-            onUndo: onUndo ?? () async => true,
-            canUndo: true,
-            onClose: () {},
-          ),
-        );
+    Widget dialog({
+      List<DriveFile>? files,
+      Future<bool> Function()? onUndo,
+      Future<Map<String, Set<String>>> Function()? load,
+      List<Object>? executed,
+      Object? revision,
+    }) => wrap(
+      BulkRenameDialog(
+        files: files ?? <DriveFile>[fileA],
+        hostBridge: (() {
+          final h = FakeHostPlatformBridge();
+          addTearDown(h.dispose);
+          return h;
+        })(),
+        onLoadSiblingNames: (_) => load?.call() ?? Future.value(const {}),
+        onPreview: preview,
+        onExecute: (renames) async {
+          executed?.add(renames);
+          return true;
+        },
+        onUndo: onUndo ?? () async => true,
+        canUndo: true,
+        onClose: () {},
+        libraryRevision: revision,
+      ),
+    );
 
     setUp(() => previewCalls = 0);
+
+    testWidgets('a library change rereads sibling names, typing does not', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var loads = 0;
+      var siblings = <String, Set<String>>{
+        '': {renamedA},
+      };
+      Widget open(Object revision) => dialog(
+        revision: revision,
+        load: () async {
+          loads++;
+          return siblings;
+        },
+      );
+      final before = Object();
+      await tester.pumpWidget(open(before));
+      await tester.enterText(
+        find.byKey(const Key('bulk_rename_prefix_field')),
+        'new_',
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      await tester.pumpWidget(open(before));
+      expect(loads, 1);
+      expect(previewSiblings[''], {renamedA});
+
+      siblings = <String, Set<String>>{};
+      await tester.pumpWidget(open(Object()));
+      await tester.pump();
+      expect(loads, 2);
+      expect(previewSiblings, isEmpty);
+    });
+
+    testWidgets(
+      'no rename until sibling names load, and Retry after a failure',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var gate = Completer<Map<String, Set<String>>>();
+        final executed = <Object>[];
+        await tester.pumpWidget(
+          dialog(load: () => gate.future, executed: executed),
+        );
+        await tester.enterText(
+          find.byKey(const Key('bulk_rename_prefix_field')),
+          'new_',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Checking existing names…'), findsOneWidget);
+        expect(executed, isEmpty);
+
+        gate.completeError(StateError('worker died'));
+        await tester.pumpAndSettle();
+        expect(find.text('Could not check existing names.'), findsOneWidget);
+
+        gate = Completer<Map<String, Set<String>>>();
+        await tester.tap(find.byKey(const Key('bulk_rename_retry_button')));
+        gate.complete(const {});
+        await tester.pumpAndSettle();
+        expect(find.text(renamedA), findsOneWidget);
+        await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+        await tester.pumpAndSettle();
+        expect(executed, hasLength(1));
+      },
+    );
+
+    testWidgets('no rename while names reload after a library change', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var gate = Completer<Map<String, Set<String>>>()..complete(const {});
+      final executed = <Object>[];
+      Widget at(Object revision) => dialog(
+        load: () => gate.future,
+        executed: executed,
+        revision: revision,
+      );
+      await tester.pumpWidget(at(1));
+      await tester.enterText(
+        find.byKey(const Key('bulk_rename_prefix_field')),
+        'new_',
+      );
+      await tester.pumpAndSettle();
+
+      gate = Completer<Map<String, Set<String>>>();
+      await tester.pumpWidget(at(2));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+      await tester.pump();
+      expect(executed, isEmpty);
+
+      gate.complete(const {});
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+      await tester.pumpAndSettle();
+      expect(executed, hasLength(1));
+    });
 
     testWidgets('F-11: a failed undo is reported, not announced as done', (
       tester,
@@ -223,6 +342,7 @@ void main() {
       await tester.pumpWidget(
         dialog(files: <DriveFile>[fileA, file('b', 'b.mov')]),
       );
+      await tester.pump(); // other files reload their sibling names
       expect(find.text('xyzb.mov'), findsOneWidget);
     });
   });

@@ -898,12 +898,29 @@ void main() {
         final files = controller.videos;
         expect(files.length, greaterThanOrEqualTo(2));
 
+        // A file outside the batch still blocks its name.
+        final inside = files.first;
+        final outside = files.firstWhere(
+          (f) => f.id != inside.id && f.parentId == inside.parentId,
+        );
+        final clash = controller.previewBulkRename(
+          <DriveFile>[inside],
+          BulkRenameRule(
+            find: inside.name,
+            replace: outside.name,
+            preserveExtension: false,
+          ),
+          await controller.loadSiblingNames(<DriveFile>[inside]),
+        );
+        expect(clash.single.isValid, isFalse);
+
         final preview = controller.previewBulkRename(
           files,
           const BulkRenameRule(
             prefix: 'Trip_',
             numberPlacement: BulkRenameNumberPlacement.suffix,
           ),
+          await controller.loadSiblingNames(files),
         );
         expect(preview.every((p) => p.isValid && p.hasChanged), isTrue);
 
@@ -975,6 +992,29 @@ void main() {
       expect(controller.canUndoBulkRename, isTrue);
       expect(await controller.undoLastBulkRename(), isTrue);
       expect(ops.calls.last, 'undo');
+    });
+  });
+
+  test('the DB worker answers the sibling name query', () async {
+    final dir = await Directory.systemTemp.createTemp('siblings');
+    addTearDown(() => dir.delete(recursive: true));
+    final dbPath = p.join(dir.path, 'library.db');
+    final db = openLibraryDatabase(dbPath);
+    ensureLibrarySchema(db);
+    db.execute(
+      'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, starred, trashed) '
+      "VALUES ('a', 'a.mov', 'p', 'a.mov', 1, 'video/quicktime', 0, 0), "
+      "('b', 'b.mov', 'p', 'b.mov', 1, 'video/quicktime', 0, 0)",
+    );
+    db.close();
+    final worker = await LibraryDbWorker.spawn(
+      dbPath: dbPath,
+      thumbsDirPath: p.join(dir.path, 'thumbs'),
+    );
+    addTearDown(worker.close);
+
+    expect(await worker.siblingNamesExcluding({'a'}), {
+      'p': {'b.mov'},
     });
   });
 

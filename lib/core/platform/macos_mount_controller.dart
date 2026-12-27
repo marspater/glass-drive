@@ -321,8 +321,27 @@ class MacosMountController implements MountController {
       var pending = 0;
       try {
         pending = await _pendingVfsUploads();
-      } on Object {
-        if (initialMounted == null) {
+      } on Object catch (e) {
+        // Known mounted but no answer (no RC socket, or rclone too busy):
+        // the cache's own dirty markers still show what is not uploaded.
+        int? dirty;
+        if (initialMounted != null) {
+          AppLogger.instance.warn(
+            'MountController',
+            'Upload count unavailable, reading cache metadata: $e',
+          );
+          try {
+            dirty = await _dirtyVfsCacheItems(
+              remote: settings.remoteName.trim(),
+            );
+          } on FileSystemException catch (error) {
+            AppLogger.instance.warn(
+              'MountController',
+              'Cannot read the cache metadata before eject: $error',
+            );
+          }
+        }
+        if (dirty == null) {
           return _collectStatus(
             settings: settings,
             error:
@@ -330,7 +349,7 @@ class MacosMountController implements MountController {
                 'Try again once the system responds.',
           );
         }
-        // Known-mounted with no RC socket: nothing to ask, eject anyway.
+        pending = dirty;
       }
       if (pending > 0) {
         return _collectStatus(
@@ -522,20 +541,50 @@ class MacosMountController implements MountController {
 
   /// Cache items rclone marked as not yet uploaded (`"Dirty": true` in the
   /// `vfsMeta` tree beside the cache), read while rclone is not running.
-  Future<int> _dirtyVfsCacheItems() async {
+  Future<int> _dirtyVfsCacheItems({String? remote}) async {
     final meta = Directory(p.join(p.dirname(vfsCacheDirPath), 'vfsMeta'));
     if (!await meta.exists()) return 0;
+    var roots = <Directory>[meta];
+    if (remote != null) {
+      // rclone names the folder `remote`, or `remote{hash}` when flags
+      // override the config. No such folder (an alias remote): scan them all.
+      final own = <Directory>[
+        await for (final e in meta.list(followLinks: false))
+          if (e is Directory &&
+              (p.basename(e.path) == remote ||
+                  p.basename(e.path).startsWith('$remote{')))
+            e,
+      ];
+      if (own.isNotEmpty) roots = own;
+    }
     var dirty = 0;
-    await for (final e in meta.list(recursive: true, followLinks: false)) {
-      if (e is! File) continue;
-      try {
-        final j = jsonDecode(await e.readAsString());
-        if (j is Map && j['Dirty'] == true) dirty++;
-      } on FormatException {
-        // Not an item record.
-      }
+    for (final root in roots) {
+      dirty += await _dirtyItemsUnder(root);
     }
     return dirty;
+  }
+
+  Future<int> _dirtyItemsUnder(Directory root) async {
+    var dirty = 0;
+    await for (final e in root.list(recursive: true, followLinks: false)) {
+      if (e is File && await _isUnsentItem(e)) dirty++;
+    }
+    return dirty;
+  }
+
+  Future<bool> _isUnsentItem(File meta) async {
+    try {
+      final j = jsonDecode(await meta.readAsString());
+      return j is Map && j['Dirty'] == true;
+    } on FormatException {
+      // Half-written or corrupt: fail closed, as _isVfsCacheFileDirty does.
+      // Finder's own litter is not an item record.
+      return p.basename(meta.path) != '.DS_Store';
+    } on FileSystemException {
+      // A binary .DS_Store fails as bad UTF-8.
+      if (p.basename(meta.path) != '.DS_Store') rethrow;
+      return false;
+    }
   }
 
   /// Whether [vfsFilePath] has a `"Dirty": true` marker in `vfsMeta`.

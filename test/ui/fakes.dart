@@ -1967,7 +1967,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
+  Future<Map<String, Set<String>>> siblingNamesExcluding(
+    Set<String> ids,
+  ) async {
     final parents = {
       for (final f in _videos)
         if (ids.contains(f.id)) f.parentId,

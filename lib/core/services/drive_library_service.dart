@@ -118,7 +118,7 @@ abstract class DriveLibraryService {
   Future<void> deleteSmartFolder(int id);
 
   /// Local index lookup for a complete rename preview, independent of filters.
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids);
+  Future<Map<String, Set<String>>> siblingNamesExcluding(Set<String> ids);
 
   Future<List<({String fileId, String newName})>> executeBulkRename(
     List<({String fileId, String newName})> renames,

@@ -56,7 +56,8 @@ void main() {
           BulkRenameDialog(
             files: <DriveFile>[a],
             hostBridge: host,
-            onPreview: (files, rule) => <BulkRenamePreviewItem>[
+            onLoadSiblingNames: (_) async => const {},
+            onPreview: (files, rule, _) => <BulkRenamePreviewItem>[
               for (final f in files)
                 BulkRenamePreviewItem(
                   file: f,

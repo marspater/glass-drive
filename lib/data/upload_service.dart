@@ -1238,7 +1238,9 @@ class UploadService {
                   )
                   .firstOrNull;
               if (existingTask != null) {
-                existingTask.args['resumeUpload'] = true;
+                existingTask.args
+                  ..['resumeUpload'] = true
+                  ..remove('rolledBack'); // the user chose Resume
                 if (existingTask.state == TaskState.paused) {
                   _tasks.resume(existingTask.id);
                 } else if (existingTask.state == TaskState.failed) {
@@ -2067,14 +2069,17 @@ class UploadService {
           'phase': 'restore_needed',
         });
         _savePending(pending);
-        _clearReplacementArgs(t);
+        _markRolledBack(t);
         unawaited(retryPendingRestorations());
       } else {
         final txId = t.args['replacementTxId'];
         final before = _loadPending();
         final cleaned = [
           for (final e in before)
-            if (e['taskId'] != t.id && (txId == null || e['txId'] != txId)) e,
+            // A retry of a rolled-back Replace must not drop its restore.
+            if (e['phase'] == 'restore_needed' ||
+                (e['taskId'] != t.id && (txId == null || e['txId'] != txId)))
+              e,
         ];
         if (cleaned.length != before.length) _savePending(cleaned);
         _clearReplacementArgs(t);
@@ -2086,6 +2091,13 @@ class UploadService {
         .whereType<String>()
         .toSet();
     if (relPaths.isNotEmpty) unawaited(_refresh(relPaths));
+  }
+
+  /// The original is on its way back from the Trash, so [TransferRunner] must
+  /// not run this task again: it would race the restore.
+  void _markRolledBack(TaskRecord t) {
+    t.args['rolledBack'] = true;
+    _clearReplacementArgs(t);
   }
 
   /// Strips one-shot replacement metadata once [t] has settled so a manual
@@ -2263,6 +2275,12 @@ class UploadService {
       } on FormatException {
         payload = null; // unreadable: no partial folder known
       }
+      for (final t in _tasks.live) {
+        if (t.kind == TransferRunner.uploadKind &&
+            (t.id == taskId || t.args['replacementTxId'] == entry['txId'])) {
+          _markRolledBack(t);
+        }
+      }
       updated.add({
         ...entry,
         if (payload case {
@@ -2320,11 +2338,21 @@ class UploadService {
           continue;
         }
         if (entry['partialFolder'] != null) _announcePartialFolder(entry);
-        try {
-          await restore(ids);
-          if (!_disposed) _removePendingTx(txId);
-        } catch (_) {
-          anyFailed = true;
+        // One at a time, each forgotten once it is back: a retry for another
+        // must not restore it again after the user has re-trashed it.
+        for (final id in ids) {
+          if (_disposed) return;
+          try {
+            await restore([id]);
+            _dropPendingId(txId, id);
+          } catch (e) {
+            AppLogger.instance.warn(
+              'UploadService',
+              'Could not restore $id',
+              e,
+            );
+            anyFailed = true;
+          }
         }
       }
     }
@@ -2350,6 +2378,22 @@ class UploadService {
     } else {
       _restoreRetryStep = 0;
     }
+  }
+
+  void _dropPendingId(Object? txId, String id) {
+    final entries = <Map<String, Object?>>[];
+    for (final e in _loadPending()) {
+      if (e['txId'] != txId) {
+        entries.add(e);
+        continue;
+      }
+      final left = [
+        for (final other in (e['ids'] as List<Object?>? ?? const []))
+          if (other != id) other,
+      ];
+      if (left.isNotEmpty) entries.add({...e, 'ids': left});
+    }
+    _savePending(entries);
   }
 
   List<Map<String, Object?>> _loadPending() {

@@ -1,18 +1,24 @@
 name: Flutter
 
 # Same gate as tool/hooks/pre-push on a Linux runner, then a SonarCloud scan
-# with the test coverage. The native macOS tests run in their own job.
+# with the test coverage. The native macOS tests run in their own job, only when
+# the change can affect the native build; manual and weekly runs always run it.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only pull requests supersede each other: a push is compared with the one
+  # before it, so a cancelled push would leave its native changes untested.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -46,7 +52,37 @@ jobs:
       - if: env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
 
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.detect.outputs.native }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Anything but a clean "no difference" means run the native tests.
+      - id: detect
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DOTS: ${{ github.event_name == 'pull_request' && '...' || '..' }}
+        run: |
+          native=true
+          case "$BASE" in
+            *[!0]*) # not empty and not the all-zero SHA of a new branch
+              git diff --quiet "$BASE$DOTS$HEAD_SHA" -- macos lib/core/platform \
+                pubspec.yaml pubspec.lock .github/workflows/flutter.yml && native=false
+              ;;
+            *) ;; # no base to compare: native stays true
+          esac
+          echo "native=$native" | tee -a "$GITHUB_OUTPUT"
+
   native-tests:
+    needs: changes
+    # Also runs when the detector itself failed.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
