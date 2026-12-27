@@ -1486,6 +1486,7 @@ void main() {
       await Future.any<void>([asked.future, planFuture]);
       expect(enqueuedEarly.map((t) => t.args['name']), ['free.txt']);
       expect(tasks.live.map((t) => t.args['name']), ['free.txt']);
+      expect(asked.isCompleted, isTrue);
 
       gate.complete(
         const UploadConflictResolution(action: UploadConflictAction.stop),

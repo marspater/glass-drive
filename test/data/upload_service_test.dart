@@ -275,6 +275,34 @@ void main() {
   });
 
   test(
+    'a restored original is not restored again with the failed one',
+    () async {
+      db.execute('INSERT INTO meta(key, value) VALUES(?, ?)', [
+        'upload_replace_pending',
+        '[{"txId":"t","phase":"restore_needed","ids":["E1","E2"]}]',
+      ]);
+      final calls = <String>[];
+      final other = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (_) async {},
+        restoreExisting: (ids) async {
+          calls.addAll(ids);
+          if (ids.contains('E1')) throw StateError('down');
+        },
+        kickSync: () async => true,
+      );
+      addTearDown(other.dispose);
+
+      await other.retryPendingRestorations();
+      await other.retryPendingRestorations();
+
+      expect(calls, ['E1', 'E2', 'E1']);
+    },
+  );
+
+  test(
     'sync reconciliation during Replace leaves active originals trashed',
     () async {
       svc.dispose();

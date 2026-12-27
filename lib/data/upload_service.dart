@@ -2338,11 +2338,21 @@ class UploadService {
           continue;
         }
         if (entry['partialFolder'] != null) _announcePartialFolder(entry);
-        try {
-          await restore(ids);
-          if (!_disposed) _removePendingTx(txId);
-        } catch (_) {
-          anyFailed = true;
+        // One at a time, each forgotten once it is back: a retry for another
+        // must not restore it again after the user has re-trashed it.
+        for (final id in ids) {
+          if (_disposed) return;
+          try {
+            await restore([id]);
+            _dropPendingId(txId, id);
+          } catch (e) {
+            AppLogger.instance.warn(
+              'UploadService',
+              'Could not restore $id',
+              e,
+            );
+            anyFailed = true;
+          }
         }
       }
     }
@@ -2368,6 +2378,22 @@ class UploadService {
     } else {
       _restoreRetryStep = 0;
     }
+  }
+
+  void _dropPendingId(Object? txId, String id) {
+    final entries = <Map<String, Object?>>[];
+    for (final e in _loadPending()) {
+      if (e['txId'] != txId) {
+        entries.add(e);
+        continue;
+      }
+      final left = [
+        for (final other in (e['ids'] as List<Object?>? ?? const []))
+          if (other != id) other,
+      ];
+      if (left.isNotEmpty) entries.add({...e, 'ids': left});
+    }
+    _savePending(entries);
   }
 
   List<Map<String, Object?>> _loadPending() {

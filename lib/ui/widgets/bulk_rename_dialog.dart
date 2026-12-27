@@ -79,6 +79,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   /// Null while loading or after a failed load: no preview, so no rename.
   Map<String, Set<String>>? _siblingNames;
   bool _siblingLoadFailed = false;
+
+  /// True while the names on show may be out of date: no rename meanwhile.
+  bool _siblingsStale = false;
   int _siblingLoad = 0;
 
   @override
@@ -119,6 +122,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   Future<void> _loadSiblingNames({bool keepCurrent = false}) async {
     final load = ++_siblingLoad;
     _siblingLoadFailed = false;
+    _siblingsStale = true;
     if (!keepCurrent) {
       _siblingNames = null;
       _recomputePreview();
@@ -128,6 +132,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
       if (!mounted || load != _siblingLoad) return;
       setState(() {
         _siblingNames = names;
+        _siblingsStale = false;
         _recomputePreview();
       });
     } catch (e, st) {
@@ -346,7 +351,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   /// Return sends the dialog's default action: rename, when the preview
   /// holds valid changes and nothing else is running.
   void _submit(String _) {
-    if (_executing || _undoing) return;
+    if (_executing || _undoing || _siblingsStale) return;
     final items = _previewItems;
     if (items.any((i) => !i.isValid)) return;
     if (!items.any((i) => i.isValid && i.hasChanged)) return;
@@ -362,7 +367,11 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
         .where((i) => i.isValid && i.hasChanged)
         .length;
     final canExecute =
-        !_executing && !_undoing && invalidCount == 0 && changedCount > 0;
+        !_executing &&
+        !_undoing &&
+        !_siblingsStale &&
+        invalidCount == 0 &&
+        changedCount > 0;
     final showUndo = widget.canUndo || _completedOnce;
 
     return Semantics(

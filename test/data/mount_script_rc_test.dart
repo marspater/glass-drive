@@ -782,6 +782,16 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
         File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/$name')
           ..createSync(recursive: true);
 
+    test('another remote\'s dirty cache does not block eject', () async {
+      marker.writeAsStringSync('');
+      meta('clean.mov').writeAsStringSync('{"Dirty":false}');
+      File('${home.path}/Library/Caches/rclone/vfsMeta/other/x.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Dirty":true}');
+      await unreadableCount().unmount();
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
     test('eject refuses metadata it cannot parse', () async {
       marker.writeAsStringSync('');
       meta('x.mov').writeAsStringSync('{"Dirty":tr');

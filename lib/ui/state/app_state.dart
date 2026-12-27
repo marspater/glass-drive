@@ -268,6 +268,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// A sync asked for during a quiet check, holding its `retryFailed`.
   bool? _queuedSyncRetry;
+  Timer? _queuedSyncTimer;
   bool _isMountBusy = false;
   bool _isClearingCache = false;
   bool _isClearingThumbCache = false;
@@ -1541,7 +1542,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _queuedSyncRetry = null;
       // A timer, not a microtask: the service is still busy until the run that
       // sent this status has unwound.
-      Timer.run(() {
+      _queuedSyncTimer = Timer(Duration.zero, () {
         if (_disposed) return;
         unawaited(triggerSync(retryFailed: queued, announce: false));
       });
@@ -2448,7 +2449,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     bool retryFailed = false,
     bool announce = true,
   }) async {
-    if (_isSyncTriggerBusy) return;
+    if (_isSyncTriggerBusy) {
+      if (retryFailed) _queuedSyncRetry = true;
+      return;
+    }
     // The service's status, not ours: repeats of a quiet error are not mirrored.
     final live = libraryService.currentSyncStatus;
     if (live.running && live.quiet) {
@@ -2457,7 +2461,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (announce) showToast('Already checking Drive for changes');
       return;
     }
-    if (_syncStatus.running) return;
+    if (_syncStatus.running) {
+      // The running sync will not retry failed items, so ask again after it.
+      if (retryFailed) _queuedSyncRetry = true;
+      return;
+    }
     _isSyncTriggerBusy = true;
     _syncBannerDismissed = false;
     _syncRecoveryBannerDismissed = false;
@@ -5476,6 +5484,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
       _observerRegistered = false;
     }
+    _queuedSyncTimer?.cancel();
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();
     _viewPrefsTimer?.cancel();

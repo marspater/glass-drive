@@ -331,7 +331,9 @@ class MacosMountController implements MountController {
             'Upload count unavailable, reading cache metadata: $e',
           );
           try {
-            dirty = await _dirtyVfsCacheItems();
+            dirty = await _dirtyVfsCacheItems(
+              remote: settings.remoteName.trim(),
+            );
           } on FileSystemException catch (error) {
             AppLogger.instance.warn(
               'MountController',
@@ -539,11 +541,32 @@ class MacosMountController implements MountController {
 
   /// Cache items rclone marked as not yet uploaded (`"Dirty": true` in the
   /// `vfsMeta` tree beside the cache), read while rclone is not running.
-  Future<int> _dirtyVfsCacheItems() async {
+  Future<int> _dirtyVfsCacheItems({String? remote}) async {
     final meta = Directory(p.join(p.dirname(vfsCacheDirPath), 'vfsMeta'));
     if (!await meta.exists()) return 0;
+    var roots = <Directory>[meta];
+    if (remote != null) {
+      // rclone names the folder `remote`, or `remote{hash}` when flags
+      // override the config. No such folder (an alias remote): scan them all.
+      final own = <Directory>[
+        await for (final e in meta.list(followLinks: false))
+          if (e is Directory &&
+              (p.basename(e.path) == remote ||
+                  p.basename(e.path).startsWith('$remote{')))
+            e,
+      ];
+      if (own.isNotEmpty) roots = own;
+    }
     var dirty = 0;
-    await for (final e in meta.list(recursive: true, followLinks: false)) {
+    for (final root in roots) {
+      dirty += await _dirtyItemsUnder(root);
+    }
+    return dirty;
+  }
+
+  Future<int> _dirtyItemsUnder(Directory root) async {
+    var dirty = 0;
+    await for (final e in root.list(recursive: true, followLinks: false)) {
       if (e is! File) continue;
       try {
         final j = jsonDecode(await e.readAsString());

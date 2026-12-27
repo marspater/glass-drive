@@ -272,6 +272,40 @@ void main() {
       },
     );
 
+    testWidgets('no rename while names reload after a library change', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var gate = Completer<Map<String, Set<String>>>()..complete(const {});
+      final executed = <Object>[];
+      Widget at(Object revision) => dialog(
+        load: () => gate.future,
+        executed: executed,
+        revision: revision,
+      );
+      await tester.pumpWidget(at(1));
+      await tester.enterText(
+        find.byKey(const Key('bulk_rename_prefix_field')),
+        'new_',
+      );
+      await tester.pumpAndSettle();
+
+      gate = Completer<Map<String, Set<String>>>();
+      await tester.pumpWidget(at(2));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+      await tester.pump();
+      expect(executed, isEmpty);
+
+      gate.complete(const {});
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+      await tester.pumpAndSettle();
+      expect(executed, hasLength(1));
+    });
+
     testWidgets('F-11: a failed undo is reported, not announced as done', (
       tester,
     ) async {

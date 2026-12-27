@@ -1670,10 +1670,12 @@ class FileOperationsService extends ChangeNotifier {
     };
     // `arrives` is the id new to the folder: the item moved, or the new copy.
     final places = <String, ({String? folder, String name, Object? arrives})>{};
+    // Many moves share a destination: ask about each folder once.
+    final available = <String, bool>{};
     for (final i in plan.intents) {
       final folder = i.after['parent_id'] as String?;
       if (i.kind == OpKind.move) {
-        if (!_folderAvailable(folder!)) return null;
+        if (!(available[folder!] ??= _folderAvailable(folder))) return null;
         final name = renamed[i.id] ?? _item(i.id).name;
         places[i.id] = (
           folder: folder,
