@@ -321,8 +321,25 @@ class MacosMountController implements MountController {
       var pending = 0;
       try {
         pending = await _pendingVfsUploads();
-      } on Object {
-        if (initialMounted == null) {
+      } on Object catch (e) {
+        // Known mounted but no answer (no RC socket, or rclone too busy):
+        // the cache's own dirty markers still show what is not uploaded.
+        int? dirty;
+        if (initialMounted != null) {
+          AppLogger.instance.warn(
+            'MountController',
+            'Upload count unavailable, reading cache metadata: $e',
+          );
+          try {
+            dirty = await _dirtyVfsCacheItems();
+          } on FileSystemException catch (error) {
+            AppLogger.instance.warn(
+              'MountController',
+              'Cannot read the cache metadata before eject: $error',
+            );
+          }
+        }
+        if (dirty == null) {
           return _collectStatus(
             settings: settings,
             error:
@@ -330,7 +347,7 @@ class MacosMountController implements MountController {
                 'Try again once the system responds.',
           );
         }
-        // Known-mounted with no RC socket: nothing to ask, eject anyway.
+        pending = dirty;
       }
       if (pending > 0) {
         return _collectStatus(

@@ -387,9 +387,13 @@ class TransferRunner implements TaskRunner {
       // was renamed, moved or trashed since.
       final a = t.args;
       final ask = placeOf;
-      if (a['op'] == null && ask != null) {
+      final folder = a['op'] == 'downloadFolder';
+      if ((a['op'] == null || folder) && ask != null) {
         final now = await _orStop(t, ask(a['fileId']! as String));
-        if (now != null) {
+        if (now != null && folder) {
+          // Addressed by id: only the Trash changes where rclone looks.
+          a['trashed'] = now.trashed;
+        } else if (now != null) {
           a['name'] = now.name;
           a['relPath'] = now.relPath;
           a['trashed'] = now.trashed;
@@ -501,11 +505,13 @@ class TransferRunner implements TaskRunner {
               'srcFs': driveFolderFs(
                 a['remote']! as String,
                 a['fileId']! as String,
+                trashed: a['trashed'] == true,
               ),
               'dstFs': p.join(dir, dst),
               'createEmptySrcDirs': true,
             },
-            config: {'MultiThreadStreams': a['streams']},
+            // UpdateOlder: a retry must not replace a file edited since.
+            config: {'MultiThreadStreams': a['streams'], 'UpdateOlder': true},
             dst: dst,
           ),
           // A retry fills the same folder; sync/copy skips what is there.

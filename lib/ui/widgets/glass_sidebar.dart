@@ -186,7 +186,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                           count: switch (scope) {
                                             LibraryScope.myDrive =>
                                               totalMyDrive,
-                                            LibraryScope.allVideos => totalAll,
+                                            // The list holds My Drive only.
+                                            LibraryScope.allVideos =>
+                                              totalMyDrive,
                                             LibraryScope.recentlyWatched =>
                                               totalRecent,
                                             LibraryScope.sharedWebOnly =>

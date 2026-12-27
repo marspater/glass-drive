@@ -143,14 +143,17 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  TaskCentre centre({FakeDriveLibraryService? legacy}) {
+  TaskCentre centre({
+    FakeDriveLibraryService? legacy,
+    Future<DownloadSource?> Function(String)? placeOf,
+  }) {
     final c = TaskCentre(
       runners: [
         TransferRunner(
           rc: rc,
           legacy: legacy,
           pollInterval: const Duration(milliseconds: 1),
-        ),
+        )..placeOf = placeOf,
         TransferRunner(
           rc: rc,
           kind: TransferRunner.uploadKind,
@@ -1355,7 +1358,8 @@ void main() {
         'dstFs': '${dir.path}/Pics (2)',
         'createEmptySrcDirs': true,
         '_group': 'task/${t.id}',
-        '_config': {'MultiThreadStreams': 8},
+        // A retry skips a file edited in the reused folder.
+        '_config': {'MultiThreadStreams': 8, 'UpdateOlder': true},
       });
       expect(t.resume['dst'], 'Pics (2)');
       expect(t.args['fileId'], 'FOLD'); // task views key downloads by it
@@ -1363,6 +1367,37 @@ void main() {
       await waitFor(() => t.state == TaskState.done);
     },
   );
+
+  test('downloadFolder: a trashed folder is listed from the Trash', () async {
+    final c = centre(
+      placeOf: (id) async => (
+        name: 'Pics',
+        relPath: 'Pics',
+        trashed: true,
+        folderId: 'root',
+        shared: false,
+      ),
+    );
+    c.enqueue(
+      TransferRunner.kindName,
+      key: 'download:FOLD',
+      cls: TaskClass.transfer,
+      args: downloadFolderArgs(
+        const SubfolderCard(
+          id: 'FOLD',
+          name: 'Pics',
+          relPath: 'Pics',
+          videoCount: 0,
+        ),
+        settings(),
+      ),
+    );
+    await waitFor(() => rc.of('sync/copy').isNotEmpty);
+    expect(
+      rc.of('sync/copy').single['srcFs'],
+      'gdrive,trashed_only=true,root_folder_id=FOLD:',
+    );
+  });
 
   test('new ops have no legacy fallback without rc', () async {
     rc.available = false;

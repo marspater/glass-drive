@@ -21,6 +21,21 @@ void main() {
   late FakeRcClient rc;
   late GalleryController c;
 
+  /// Lets real async work run until [done]. The off-isolate mount-folder check
+  /// takes as long as the machine needs; the deadline only stops a hang.
+  Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+    final clock = Stopwatch()..start();
+    while (!done()) {
+      if (clock.elapsed > const Duration(seconds: 30)) {
+        fail('Condition not met within 30s');
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+  }
+
   Future<void> pumpSheet(WidgetTester tester, {bool withRc = true}) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1.0;
@@ -629,12 +644,7 @@ void main() {
   /// Lets the off-isolate mount-folder check finish and show its error.
   Future<void> untilValidationError(WidgetTester tester) async {
     final error = find.byKey(const Key('settings_validation_error'));
-    for (var i = 0; i < 40 && error.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await pumpUntil(tester, () => error.evaluate().isNotEmpty);
   }
 
   testWidgets('Apply is disabled during 250ms async mountDir validation gap', (
@@ -666,13 +676,10 @@ void main() {
 
     // Advance past the 250ms debounce so validation runs off-isolate.
     await tester.pump(const Duration(milliseconds: 260));
-    for (var i = 0; i < 40; i++) {
-      if (tester.widget<GlassPill>(applyBtn).onTap != null) break;
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await pumpUntil(
+      tester,
+      () => tester.widget<GlassPill>(applyBtn).onTap != null,
+    );
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
 
     // A path that passes lexical checks but resolves into a system folder
@@ -764,13 +771,10 @@ void main() {
       );
 
       await tester.pump(const Duration(milliseconds: 260));
-      for (var i = 0; i < 40; i++) {
-        if (tester.widget<GlassPill>(applyBtn).onTap != null) break;
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-        await tester.pump();
-      }
+      await pumpUntil(
+        tester,
+        () => tester.widget<GlassPill>(applyBtn).onTap != null,
+      );
       expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
     },
   );

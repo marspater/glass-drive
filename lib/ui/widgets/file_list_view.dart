@@ -221,6 +221,13 @@ class KeyboardRevealScope extends InheritedWidget {
       reveal != oldWidget.reveal;
 }
 
+/// [rowExtent] plus whatever the text scaler adds to a body line, so the
+/// density's height holds exactly at 1.0x and rows grow with larger text.
+double scaledRowExtent(BuildContext context, double rowExtent) {
+  final scaledLine = MediaQuery.textScalerOf(context).scale(GlassType.body);
+  return rowExtent + math.max(0.0, scaledLine - GlassType.body);
+}
+
 /// One row per file, scaled to fit the current text scaler.
 class FileListView extends StatefulWidget {
   const FileListView({
@@ -314,13 +321,6 @@ class _FileListViewState extends State<FileListView> {
     );
   }
 
-  /// [FileListView.rowExtent] plus whatever the text scaler adds to a body line, so the
-  /// density's height holds exactly at 1.0x and rows grow with larger text.
-  double _scaledRowExtent(BuildContext context) {
-    final scaledLine = MediaQuery.textScalerOf(context).scale(GlassType.body);
-    return widget.rowExtent + math.max(0.0, scaledLine - GlassType.body);
-  }
-
   Widget _item(DriveFile f, double effectiveExtent) {
     return RubberBandItem(
       key: ValueKey<String>(f.id),
@@ -345,7 +345,7 @@ class _FileListViewState extends State<FileListView> {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveExtent = _scaledRowExtent(context);
+    final effectiveExtent = scaledRowExtent(context, widget.rowExtent);
     final header = _Header(
       sort: widget.sort,
       onSortChanged: widget.onSortChanged,

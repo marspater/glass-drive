@@ -1007,15 +1007,20 @@ void main() {
 
       final enqueuedEarly = <TaskRecord>[];
       final gate = Completer<UploadConflictResolution?>();
+      final asked = Completer<void>();
 
       final planFuture = svc.planBatch(
         [clashPath, freePath],
         'F1',
         onNonConflictingEnqueued: enqueuedEarly.addAll,
-        resolver: (_) => gate.future,
+        resolver: (_) {
+          asked.complete();
+          return gate.future;
+        },
       );
 
-      await pumpEventQueue();
+      // Planning does real disk IO first, which no fixed event pump waits for.
+      await Future.any<void>([asked.future, planFuture]);
       expect(enqueuedEarly.map((t) => t.args['name']), ['free.txt']);
       expect(tasks.live.map((t) => t.args['name']), ['free.txt']);
 

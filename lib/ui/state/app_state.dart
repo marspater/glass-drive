@@ -265,6 +265,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // Re-entrancy guards.
   bool _isSyncTriggerBusy = false;
+
+  /// A sync asked for during a quiet check, holding its `retryFailed`.
+  bool? _queuedSyncRetry;
   bool _isMountBusy = false;
   bool _isClearingCache = false;
   bool _isClearingThumbCache = false;
@@ -1093,7 +1096,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (!_disposed &&
           initError == null &&
           _backendSettings.autoSyncOnLaunch) {
-        unawaited(triggerSync());
+        unawaited(triggerSync(announce: false));
       }
     } catch (e, st) {
       AppLogger.instance.error(
@@ -1533,6 +1536,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
+    final queued = _queuedSyncRetry;
+    if (queued != null && !status.running) {
+      _queuedSyncRetry = null;
+      // A timer, not a microtask: the service is still busy until the run that
+      // sent this status has unwound.
+      Timer.run(() {
+        if (_disposed) return;
+        unawaited(triggerSync(retryFailed: queued, announce: false));
+      });
+    }
     // Recovery that stopped offline retries once a sync gets through.
     if (status.phase == SyncPhase.done) unawaited(_recoverOps());
     final finishedNow = _wasSyncRunning && !status.running;
@@ -2427,13 +2440,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return null;
   }
 
-  Future<void> triggerSync({bool retryFailed = false}) async {
+  /// [announce] is false for syncs the user did not ask for.
+  Future<void> triggerSync({
+    bool retryFailed = false,
+    bool announce = true,
+  }) async {
     if (_isSyncTriggerBusy) return;
-    if (_syncStatus.running) {
+    // The service's status, not ours: repeats of a quiet error are not mirrored.
+    final live = libraryService.currentSyncStatus;
+    if (live.running && live.quiet) {
+      _queuedSyncRetry = retryFailed || (_queuedSyncRetry ?? false);
       // The Sync button does not show a quiet check, so say why it waits.
-      if (_syncStatus.quiet) showToast('Already checking Drive for changes');
+      if (announce) showToast('Already checking Drive for changes');
       return;
     }
+    if (_syncStatus.running) return;
     _isSyncTriggerBusy = true;
     _syncBannerDismissed = false;
     _syncRecoveryBannerDismissed = false;
@@ -3149,7 +3170,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
             ? '$added (originals kept: move to Trash requires the upload service)'
             : added,
       );
-      unawaited(triggerSync());
+      unawaited(triggerSync(announce: false));
     } else {
       showToast(
         'No dropped files could be copied to RcloneDrive',

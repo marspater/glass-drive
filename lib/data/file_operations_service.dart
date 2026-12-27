@@ -473,9 +473,10 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Where file [id] is and whether another file shares that place: a
   /// download, which names its source by path, could then fetch either.
-  /// Null if it is not in My Drive.
+  /// Null if it is not in My Drive. Throws [TaskError] if Drive says it is
+  /// gone, as a download by the indexed path could fetch another file.
   Future<DownloadSource?> placeOf(String id) async {
-    final here = await _placeNow(id);
+    final here = await _placeNow(id, forDownload: true);
     if (here == null) return null;
     final (:name, :relPath, :trashed, :folderId) = here;
     if (folderId != null && await _hasNamesake(id, folderId, name, trashed)) {
@@ -487,12 +488,17 @@ class FileOperationsService extends ChangeNotifier {
         shared: true,
       );
     }
-    // Two folders can share a path too; only the index knows those.
+    // Two folders can share a path too; only the index knows those. A folder
+    // not synced yet leaves [relPath] a bare name, which is no path to match.
     var shared = false;
     for (final r in _db.select(
       'SELECT id FROM files WHERE rel_path = ? AND trashed = ? '
       'AND in_my_drive = 1 AND id != ?',
-      [relPath, trashed ? 1 : 0, id],
+      [
+        folderId != null && _mountPath(folderId) == null ? null : relPath,
+        trashed ? 1 : 0,
+        id,
+      ],
     )) {
       final other = await _placeNow(r['id'] as String);
       if (other?.relPath == relPath && other?.trashed == trashed) {
@@ -536,20 +542,24 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Asks Drive, so a change made elsewhere counts before the next sync. The
   /// index answers, without a folderId, when Drive cannot, or for a folder not
-  /// synced yet.
+  /// synced yet. [forDownload] instead names such a folder by id, with the bare
+  /// name as `relPath`, and throws if Drive says [id] is gone.
   Future<({String name, String relPath, bool trashed, String? folderId})?>
-  _placeNow(String id) async {
+  _placeNow(String id, {bool forDownload = false}) async {
     await Future.wait(_unsettled({id})); // our own rename, on its way
     try {
       final live = await _drive.get(id);
-      if (live == null) return null;
+      if (live == null) {
+        if (!forDownload) return null;
+        throw const TaskError('This item is no longer on Google Drive.');
+      }
       final folderId = live.parents.firstOrNull;
       final folder = _mountPath(folderId);
-      if (folder != null) {
+      if (folder != null || (forDownload && folderId != null)) {
         final name = rcloneSanitizeName(live.name);
         return (
           name: live.name,
-          relPath: folder.isEmpty ? name : '$folder/$name',
+          relPath: folder == null || folder.isEmpty ? name : '$folder/$name',
           trashed: live.trashed,
           folderId: folderId,
         );

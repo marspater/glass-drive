@@ -7,6 +7,7 @@ import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
+import 'package:drive_glass/ui/app_bootstrap.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -395,6 +396,38 @@ void _appTests() {
     expect(t.args['folderId'], 'p1');
   });
 
+  test('a download follows a file into a folder not synced yet', () async {
+    final (c, centre) = await _app();
+    _twin('d1');
+    // A file at the root shares the bare name, not the place.
+    fx.drive.items['r1'] = FakeItem(name: kAMp4);
+    upsertFiles(fx.db, [
+      {
+        'id': 'r1',
+        'name': kAMp4,
+        kParentId: 'root',
+        'rel_path': kAMp4,
+        kInMyDrive: 1,
+        kTrashed: 0,
+      },
+    ]);
+    fx.drive.items['d1']!.parents = ['new'];
+    final t = await download(c, centre, 'd1');
+    expect(t.error, isNot(sharedPathMessage));
+    expect((t.args['folderId'], t.args['relPath']), ('new', kAMp4));
+  });
+
+  test('a file gone from Drive is not fetched by its old path', () async {
+    final (c, centre) = await _app();
+    _twin('d1');
+    fx.drive.items.remove('d1');
+    final t = await download(c, centre, 'd1');
+    expect(
+      (t.state, t.error),
+      (TaskState.failed, 'This item is no longer on Google Drive.'),
+    );
+  });
+
   test('the index decides when Drive does not answer', () async {
     final (c, centre) = await _app();
     _twin('d1');
@@ -443,6 +476,39 @@ void _appTests() {
   });
 }
 
+/// An original an upload Replace moved to the Trash.
+void _replaced(String id) => _twin(id, trashed: true);
+
+void _rollbackTests() {
+  for (final indexed in [false, true]) {
+    test('a rollback passes over an original gone from Drive, '
+        '${indexed ? 'still' : 'no longer'} in the index', () async {
+      if (indexed) {
+        _replaced('gone');
+        fx.drive.items.remove('gone');
+      }
+      _replaced('x');
+      await restoreReplaced(fx.svc, fx.api, ['gone', 'x']);
+      expect(fx.drive.items['x']!.trashed, isFalse);
+    });
+  }
+
+  test('a rollback still owes an original Drive has but refused', () async {
+    _replaced('t1');
+    _replaced('x');
+    fx.hook(
+      (r) => r.method == 'PATCH' && r.url.path.endsWith('/t1'),
+      refusedResponse,
+    );
+    await expectLater(
+      restoreReplaced(fx.svc, fx.api, ['t1', 'x']),
+      throwsStateError,
+    );
+    expect(fx.drive.items['t1']!.trashed, isTrue);
+    expect(fx.drive.items['x']!.trashed, isFalse);
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   useFileOpsFixture('dg_data_loss_');
@@ -450,4 +516,5 @@ void main() {
   _trashedDestinationTests();
   _replanTests();
   _appTests();
+  _rollbackTests();
 }
