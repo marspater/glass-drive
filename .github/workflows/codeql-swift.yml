@@ -7,14 +7,14 @@ name: CodeQL Swift
 # The workflows themselves are analysed by codeql.yml.
 on:
   push:
-    branches: [main]
+    branches: [glass]
     paths:
       - macos/**
       - pubspec.yaml
       - pubspec.lock
       - .github/workflows/codeql-swift.yml
   pull_request:
-    branches: [main]
+    branches: [glass]
     paths:
       - macos/**
       - pubspec.yaml

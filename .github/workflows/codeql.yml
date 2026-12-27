@@ -5,9 +5,9 @@ name: CodeQL
 # have changed. tool/ (benchmark C and Python) is left out.
 on:
   push:
-    branches: [main]
+    branches: [glass]
   pull_request:
-    branches: [main]
+    branches: [glass]
   schedule:
     - cron: "17 4 * * 1"
 

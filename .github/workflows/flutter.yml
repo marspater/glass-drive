@@ -5,9 +5,9 @@ name: Flutter
 # the change can affect the native build; manual and weekly runs always run it.
 on:
   push:
-    branches: [main]
+    branches: [glass]
   pull_request:
-    branches: [main]
+    branches: [glass]
   workflow_dispatch:
   schedule:
     - cron: '17 4 * * 1'
