@@ -617,7 +617,217 @@ void main() {
           expect(asked, isNot(contains('i1->i1')));
           expect(drive.items['i1']!.trashed, isFalse);
           expect(drive.items['n2']!.trashed, isTrue);
-          expect((r.applied, r.skipped), (1, 1));
+          if (copy) {
+            expect(namesInDest(), contains('Copy of a.txt'));
+            expect((r.applied, r.skipped), (2, 0));
+          } else {
+            expect((r.applied, r.skipped), (1, 1));
+          }
+        });
+      }
+
+      for (final merged in [false, true]) {
+        test('a reviewed Rename taken meanwhile is asked for again'
+            '${merged ? ' (merged folder)' : ''}', () async {
+          var folder = 'dest';
+          var from = 'src';
+          if (merged) {
+            addFolder('dest_f', 'Album', 'dest');
+            addFolder('src_f', 'Album', 'src');
+            (folder, from) = ('dest_f', 'src_f');
+          }
+          addFile('rival', 'a.txt', folder);
+          addFile('inc', 'a.txt', from);
+          // Its rival arrives during the review, so it is asked about after
+          // the Rename is planned: only then is a merged folder's name claimed.
+          if (merged) addFile('late', 'z.txt', from);
+          final reviews = <List<String>>[];
+          ConflictResolution decide(NameConflict c) => c.isDirectory
+              ? const ConflictResolution(action: ConflictAction.merge)
+              : ConflictResolution(
+                  action: ConflictAction.rename,
+                  customName: reviews.length == 1 ? 'new.txt' : 'other.txt',
+                );
+          ConflictResolution answer(NameConflict c) => c.name == 'z.txt'
+              ? const ConflictResolution(action: ConflictAction.skip)
+              : decide(c);
+          Iterable<NameConflict> flat(Iterable<NameConflict> all) => [
+            for (final c in all) ...[c, ...flat(c.children)],
+          ];
+          final r = await svc.moveBatch(
+            [merged ? 'src_f' : 'inc'],
+            'dest',
+            onBatchConflict: (conflicts) async {
+              if (merged && reviews.isEmpty) {
+                addFile('late_rival', 'z.txt', folder);
+              } else if (reviews.length == (merged ? 1 : 0)) {
+                addFile('claim', 'new.txt', folder);
+              }
+              reviews.add([for (final c in flat(conflicts)) c.existingId]);
+              return ConflictBatchResolution(
+                perConflict: {for (final c in flat(conflicts)) c.id: answer(c)},
+              );
+            },
+          );
+          expect(await r.settled, isTrue);
+          expect(reviews.length, merged ? 3 : 2);
+          expect(reviews.last, ['rival']);
+          expect(drive.items['inc']!.name, 'other.txt');
+        });
+      }
+
+      test(
+        'two arrivals renamed into one name meanwhile are replanned',
+        () async {
+          addFolder('other', 'Other', 'root');
+          addFile('rival', 'c.txt', 'dest');
+          addFile('i1', 'a.txt', 'src');
+          addFile('i2', 'b.txt', 'other');
+          addFile('i3', 'c.txt', 'src');
+          final asked = <String>[];
+          final r = await svc.moveBatch(
+            ['i1', 'i2', 'i3'],
+            'dest',
+            nonBlocking: false,
+            onConflict: (c) async {
+              if (asked.isEmpty) change('i2', 'name', 'a.txt');
+              asked.add('${c.incomingId}->${c.existingId}');
+              return const ConflictResolution(action: ConflictAction.keepBoth);
+            },
+          );
+          expect(await r.settled, isTrue);
+          expect(asked, ['i3->rival', 'i2->i1']);
+          expect(namesInDest(), ['a (2).txt', 'a.txt', 'c (2).txt', 'c.txt']);
+        },
+      );
+
+      test(
+        'a typed name another arrival took meanwhile is asked again',
+        () async {
+          addFolder('other', 'Other', 'root');
+          addFile('rival', 'a.txt', 'dest');
+          addFile('i1', 'b.txt', 'other');
+          addFile('i2', 'a.txt', 'src');
+          var asked = 0;
+          final r = await svc.moveBatch(
+            ['i1', 'i2'],
+            'dest',
+            nonBlocking: false,
+            onConflict: (_) async {
+              if (asked++ == 0) change('i1', 'name', 'x.txt');
+              return ConflictResolution(
+                action: ConflictAction.rename,
+                customName: asked == 1 ? 'x.txt' : 'y.txt',
+              );
+            },
+          );
+          expect(await r.settled, isTrue);
+          expect(asked, 2);
+          expect(namesInDest(), ['a.txt', 'x.txt', 'y.txt']);
+        },
+      );
+
+      test('an arrival renamed out of a Replace is not trashed', () async {
+        addFolder('other', 'Other', 'root');
+        addFile('rival', 'c.txt', 'dest');
+        addFile('i1', 'a.txt', 'src');
+        addFile('i2', 'a.txt', 'other');
+        addFile('i3', 'c.txt', 'src');
+        final r = await svc.moveBatch(
+          ['i1', 'i2', 'i3'],
+          'dest',
+          nonBlocking: false,
+          onConflict: (c) async {
+            if (c.existingId == 'rival') change('i2', 'name', 'b.txt');
+            return const ConflictResolution(action: ConflictAction.replace);
+          },
+        );
+        expect(await r.settled, isTrue);
+        expect(drive.items['i1']!.trashed, isFalse);
+        expect(namesInDest(), ['a.txt', 'b.txt', 'c.txt']);
+      });
+
+      test('a copied source can also be the file replaced', () async {
+        addFile('x', 'a.txt', 'dest');
+        addFile('y', 'a.txt', 'src');
+        final r = await svc.copyBatch(
+          ['x', 'y'],
+          destFolderId: 'dest',
+          nonBlocking: false,
+          onConflict: (_) async =>
+              const ConflictResolution(action: ConflictAction.replace),
+        );
+        expect(await r.settled, isTrue);
+        expect(drive.items['x']!.trashed, isTrue);
+        expect(namesInDest(), ['Copy of a.txt', 'a.txt']);
+      });
+
+      test(
+        'a source that reached dest can be replaced by a later copy',
+        () async {
+          addFolder('other', 'Other', 'root');
+          addFile('r1', 'a.txt', 'dest');
+          addFile('i1', 'a.txt', 'src');
+          addFile('i2', 'a.txt', 'other');
+          var asked = 0;
+          final r = await svc.copyBatch(
+            ['i1', 'i2'],
+            destFolderId: 'dest',
+            onConflict: (_) async {
+              if (asked++ == 0) {
+                change('r1', 'name', 'old1.txt');
+                change('i1', 'parent_id', 'dest');
+                drive.items['i1']!.parents = ['dest'];
+              }
+              return const ConflictResolution(action: ConflictAction.replace);
+            },
+          );
+          expect(await r.settled, isTrue);
+          expect(r.applied, 2);
+        },
+      );
+
+      test('a Replace of an earlier arrival is not a collision', () async {
+        addFolder('other', 'Other', 'root');
+        addFile('i1', 'a.txt', 'src');
+        addFile('i2', 'a.txt', 'other');
+        final r = await svc.moveBatch(
+          ['i1', 'i2'],
+          'dest',
+          nonBlocking: false,
+          onConflict: (_) async =>
+              const ConflictResolution(action: ConflictAction.replace),
+        );
+        expect(await r.settled, isTrue);
+        expect(drive.items['i1']!.trashed, isTrue);
+        expect(drive.items['i2']!.parents, ['dest']);
+      });
+
+      for (final nonBlocking in [false, true]) {
+        test('copy ids follow the order of the sources '
+            '(${nonBlocking ? 'non' : ''}blocking)', () async {
+          addFile('r', 'c.txt', 'dest');
+          addFile('i1', 'a.txt', 'src');
+          addFile('i2', 'b.txt', 'dest');
+          addFile('i3', 'c.txt', 'src');
+          addFile('i4', 'd.txt', 'src');
+          final r = await svc.copyBatch(
+            ['i1', 'i2', 'i3', 'i4'],
+            destFolderId: 'dest',
+            nonBlocking: nonBlocking,
+            onConflict: (_) async =>
+                const ConflictResolution(action: ConflictAction.keepBoth),
+          );
+          expect(await r.settled, isTrue);
+          expect(
+            [
+              for (final id in r.newIds)
+                db.select('SELECT name FROM files WHERE id = ?', [
+                  id,
+                ]).single['name'],
+            ],
+            ['a.txt', 'Copy of b.txt', 'c (2).txt', 'd.txt'],
+          );
         });
       }
 

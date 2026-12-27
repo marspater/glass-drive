@@ -1769,6 +1769,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onUndo: controller.undoLastBulkRename,
         canUndo: controller.canUndoBulkRename,
         onClose: _closeBulkRenameDialog,
+        libraryRevision: controller.browser.queryResult,
       );
     } else if (controller.settingsOpen) {
       modalKey = 'settings';

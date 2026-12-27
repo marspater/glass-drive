@@ -25,6 +25,7 @@ class BulkRenameDialog extends StatefulWidget {
     required this.onUndo,
     required this.canUndo,
     required this.onClose,
+    this.libraryRevision,
   });
 
   final List<DriveFile> files;
@@ -44,6 +45,9 @@ class BulkRenameDialog extends StatefulWidget {
   final Future<bool> Function() onUndo;
   final bool canUndo;
   final VoidCallback onClose;
+
+  /// A new object means the library changed, so sibling names are reread.
+  final Object? libraryRevision;
 
   @override
   State<BulkRenameDialog> createState() => _BulkRenameDialogState();
@@ -97,23 +101,28 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   @override
   void didUpdateWidget(covariant BulkRenameDialog oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (listEquals(oldWidget.files, widget.files)) return;
     // Refreshed names keep the loaded siblings; other files or folders do not.
     Set<(String, String?)> places(List<DriveFile> files) => {
       for (final f in files) (f.id, f.parentId),
     };
-    if (setEquals(places(oldWidget.files), places(widget.files))) {
-      _recomputePreview();
-    } else {
+    if (!setEquals(places(oldWidget.files), places(widget.files))) {
       unawaited(_loadSiblingNames());
+      return;
+    }
+    if (!listEquals(oldWidget.files, widget.files)) _recomputePreview();
+    if (!identical(oldWidget.libraryRevision, widget.libraryRevision)) {
+      unawaited(_loadSiblingNames(keepCurrent: true));
     }
   }
 
-  Future<void> _loadSiblingNames() async {
+  /// [keepCurrent] leaves the loaded names in use until the new ones arrive.
+  Future<void> _loadSiblingNames({bool keepCurrent = false}) async {
     final load = ++_siblingLoad;
-    _siblingNames = null;
     _siblingLoadFailed = false;
-    _recomputePreview();
+    if (!keepCurrent) {
+      _siblingNames = null;
+      _recomputePreview();
+    }
     try {
       final names = await widget.onLoadSiblingNames(widget.files);
       if (!mounted || load != _siblingLoad) return;
@@ -129,7 +138,11 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
         st,
       );
       if (!mounted || load != _siblingLoad) return;
-      setState(() => _siblingLoadFailed = true);
+      setState(() {
+        _siblingNames = null;
+        _siblingLoadFailed = true;
+        _recomputePreview();
+      });
     }
   }
 

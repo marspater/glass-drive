@@ -155,12 +155,14 @@ void main() {
   group('Bulk Rename dialog', () {
     final fileA = file('a', 'a.mov');
     var previewCalls = 0;
+    var previewSiblings = <String, Set<String>>{};
     List<BulkRenamePreviewItem> preview(
       List<DriveFile> files,
       BulkRenameRule rule,
       Map<String, Set<String>> siblingNames,
     ) {
       previewCalls++;
+      previewSiblings = siblingNames;
       return <BulkRenamePreviewItem>[
         for (final f in files)
           BulkRenamePreviewItem(
@@ -176,6 +178,7 @@ void main() {
       Future<bool> Function()? onUndo,
       Future<Map<String, Set<String>>> Function()? load,
       List<Object>? executed,
+      Object? revision,
     }) => wrap(
       BulkRenameDialog(
         files: files ?? <DriveFile>[fileA],
@@ -193,10 +196,46 @@ void main() {
         onUndo: onUndo ?? () async => true,
         canUndo: true,
         onClose: () {},
+        libraryRevision: revision,
       ),
     );
 
     setUp(() => previewCalls = 0);
+
+    testWidgets('a library change rereads sibling names, typing does not', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var loads = 0;
+      var siblings = <String, Set<String>>{
+        '': {'new_a.mov'},
+      };
+      Widget open(Object revision) => dialog(
+        revision: revision,
+        load: () async {
+          loads++;
+          return siblings;
+        },
+      );
+      final before = Object();
+      await tester.pumpWidget(open(before));
+      await tester.enterText(
+        find.byKey(const Key('bulk_rename_prefix_field')),
+        'new_',
+      );
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      await tester.pumpWidget(open(before));
+      expect(loads, 1);
+      expect(previewSiblings[''], {'new_a.mov'});
+
+      siblings = <String, Set<String>>{};
+      await tester.pumpWidget(open(Object()));
+      await tester.pump();
+      expect(loads, 2);
+      expect(previewSiblings, isEmpty);
+    });
 
     testWidgets(
       'no rename until sibling names load, and Retry after a failure',

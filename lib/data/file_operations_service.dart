@@ -752,10 +752,20 @@ class FileOperationsService extends ChangeNotifier {
       id: i.id,
       after: {'newId': newIdOf[i.id], 'name': name, 'parent_id': folder},
     );
-    List<String> idsOf(List<_Intent> intents) => [
+
+    /// [made] in the order of [fileIds], as [OpResult.newIds] promises.
+    List<String> inOrder(Iterable<Object?> made) {
+      final set = made.toSet();
+      return [
+        for (final i in items)
+          if (set.contains(newIdOf[i.id])) newIdOf[i.id]!,
+      ];
+    }
+
+    List<String> idsOf(List<_Intent> intents) => inOrder([
       for (final i in intents)
-        if (i.kind == OpKind.copy) i.after['newId']! as String,
-    ];
+        if (i.kind == OpKind.copy) i.after['newId'],
+    ]);
     bool isLocal(_Item i) => destFolderId == null || destFolderId == i.parentId;
     final elsewhere = <({_Item item, String incomingId})>[
       for (final i in items)
@@ -840,7 +850,7 @@ class FileOperationsService extends ChangeNotifier {
             batchId: secondResult.batchId ?? firstResult?.batchId,
             applied: applied,
             skipped: items.length - applied,
-            newIds: [...?firstResult?.newIds, ...secondResult.newIds],
+            newIds: inOrder([...?firstResult?.newIds, ...secondResult.newIds]),
             settled: Future.wait([
               if (firstResult != null) firstResult.settled,
               secondResult.settled,
@@ -1398,15 +1408,24 @@ class FileOperationsService extends ChangeNotifier {
           return again.decide(c) ??
               const ConflictResolution(action: ConflictAction.skip);
         };
+    final mergedNames = <String, Map<String, String>>{};
+
+    /// A Rename whose name was taken before the commit: ask again.
+    bool outdated(ConflictResolution r, Map<String, String> taken) =>
+        previous != null &&
+        r.action == ConflictAction.rename &&
+        taken.containsKey(r.customName?.trim().toLowerCase());
+
     Future<ConflictResolution?> asked(NameConflict c) async {
       final known = answersOut[c.id];
-      if (known != null) return known;
+      if (known != null &&
+          !outdated(known, mergedNames[c.destFolderId] ?? names)) {
+        return known;
+      }
       final given = await ask(c);
       if (given != null) answersOut[c.id] = given;
       return given;
     }
-
-    final mergedNames = <String, Map<String, String>>{};
 
     Future<ConflictResolution?> resolveOne(
       _Item item,
@@ -1418,7 +1437,7 @@ class FileOperationsService extends ChangeNotifier {
       // Another item of this batch may have taken the name since the review.
       final id = _conflictId(dest, item, existing);
       final reviewed = batchMap[id];
-      if (reviewed != null) return reviewed;
+      if (reviewed != null && !outdated(reviewed, names)) return reviewed;
       final isDir = item.isFolder || (_find(existing)?.isFolder ?? false);
       late final conflict = _buildNameConflict(
         id: id,
@@ -1432,7 +1451,7 @@ class FileOperationsService extends ChangeNotifier {
       );
       final known =
           batch?.decide(conflict) ?? (isDir ? forAllFolder : forAllFile);
-      if (known != null) return known;
+      if (known != null && !outdated(known, names)) return known;
       final resolution = await asked(conflict);
       if (resolution == null || resolution.action == ConflictAction.stop) {
         return null;
@@ -1449,9 +1468,16 @@ class FileOperationsService extends ChangeNotifier {
 
     for (var k = 0; k < incoming.length; k++) {
       final (:item, :incomingId) = incoming[k];
-      // It reached [dest] while the prompt was open: it is not its own rival.
-      if (_find(item.id)?.parentId == dest) continue;
-      var name = item.name;
+      // A source that reached [dest] while the prompt was open is not its own
+      // rival: a move has nothing left to do, a copy is a "Copy of" there.
+      final arrived = _find(item.id)?.parentId == dest;
+      if (arrived && incomingId == item.id) continue;
+      var name = arrived
+          ? freeName(
+              'Copy of ${item.name}',
+              (c) => names.containsKey(c.toLowerCase()),
+            )
+          : item.name;
       final existing = names[name.toLowerCase()];
       if (existing != null) {
         var remTotal = 0;
@@ -1517,6 +1543,7 @@ class FileOperationsService extends ChangeNotifier {
                 unmadeInto: unmadeTargets,
                 onConflict: asked,
                 batch: batch,
+                outdated: outdated,
                 forAllFile: () => forAllFile,
                 setForAllFile: (r) => forAllFile = r,
                 forAllFolder: () => forAllFolder,
@@ -1626,12 +1653,6 @@ class FileOperationsService extends ChangeNotifier {
         },
       );
       if (result != null) return result;
-      // A typed name that was taken meanwhile is asked for again.
-      plan.answers.removeWhere(
-        (id, r) =>
-            r.action == ConflictAction.rename &&
-            nameTaken(id.split(':').first, r.customName?.trim() ?? ''),
-      );
       final next = await replan(plan);
       if (next == null) return cancelled();
       plan = next;
@@ -1668,7 +1689,9 @@ class FileOperationsService extends ChangeNotifier {
         );
       }
     }
-    final arriving = {for (final at in places.values) at.arrives};
+    // By arrival id: a copy's source may itself be an existing file replaced here.
+    final arriving = {for (final at in places.values) at.arrives: at};
+    final claimed = <(String?, String)>{};
     final names = <String?, Map<String, String>>{};
     String? holder(String? folder, String name) =>
         (names[folder] ??= _names(folder))[name];
@@ -1677,14 +1700,23 @@ class FileOperationsService extends ChangeNotifier {
     for (final i in plan.intents) {
       if (i.kind != OpKind.trash) continue;
       final at = places[i.after['replacedBy']];
-      // A rival from this same batch is not in the folder yet.
+      // A rival from this same batch is not in the folder yet. If it or its
+      // replacement was renamed meanwhile, it no longer has to give way.
+      final rival = arriving[i.id];
+      if (at != null &&
+          rival != null &&
+          (rival.folder, rival.name) != (at.folder, at.name)) {
+        return null;
+      }
       final gone =
-          at != null &&
-          !arriving.contains(i.id) &&
-          holder(at.folder, at.name) != i.id;
+          at != null && rival == null && holder(at.folder, at.name) != i.id;
       (gone ? spared : trashed).add(i.id);
     }
     for (final at in places.values) {
+      // Two arrivals must not share a name, unless one of them replaces the other.
+      if (!trashed.contains(at.arrives) && !claimed.add((at.folder, at.name))) {
+        return null;
+      }
       final other = holder(at.folder, at.name);
       if (other != null && other != at.arrives && !trashed.contains(other)) {
         return null;
@@ -1779,6 +1811,7 @@ class FileOperationsService extends ChangeNotifier {
     required Set<String> unmadeInto,
     required ConflictResolver onConflict,
     required ConflictBatchResolution? batch,
+    required bool Function(ConflictResolution, Map<String, String>) outdated,
     required ConflictResolution? Function() forAllFile,
     required void Function(ConflictResolution?) setForAllFile,
     required ConflictResolution? Function() forAllFolder,
@@ -1844,7 +1877,7 @@ class FileOperationsService extends ChangeNotifier {
               false)) {
         choice = const ConflictResolution(action: ConflictAction.merge);
       }
-      if (choice == null) {
+      if (choice == null || outdated(choice, destNames)) {
         choice = await onConflict(conflict);
         if (choice == null || choice.action == ConflictAction.stop) {
           return null;
@@ -1881,6 +1914,7 @@ class FileOperationsService extends ChangeNotifier {
             unmadeInto: unmadeInto,
             onConflict: onConflict,
             batch: batch,
+            outdated: outdated,
             forAllFile: forAllFile,
             setForAllFile: setForAllFile,
             forAllFolder: forAllFolder,
