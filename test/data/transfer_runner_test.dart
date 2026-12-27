@@ -121,6 +121,8 @@ Future<void> waitFor(bool Function() cond) async {
   expect(cond(), isTrue, reason: 'condition not reached');
 }
 
+const folderKey = 'download:FOLD';
+
 void main() {
   late Directory dir;
   late FakeRc rc;
@@ -1340,7 +1342,7 @@ void main() {
       final c = centre();
       final t = c.enqueue(
         TransferRunner.kindName,
-        key: 'download:FOLD',
+        key: folderKey,
         cls: TaskClass.transfer,
         args: downloadFolderArgs(
           const SubfolderCard(
@@ -1380,7 +1382,7 @@ void main() {
     );
     c.enqueue(
       TransferRunner.kindName,
-      key: 'download:FOLD',
+      key: folderKey,
       cls: TaskClass.transfer,
       args: downloadFolderArgs(
         const SubfolderCard(
@@ -1406,7 +1408,7 @@ void main() {
     final c = centre(legacy: lib);
     final t = c.enqueue(
       TransferRunner.kindName,
-      key: 'download:FOLD',
+      key: folderKey,
       cls: TaskClass.transfer,
       args: downloadFolderArgs(
         const SubfolderCard(id: 'FOLD', name: 'P', relPath: 'P', videoCount: 0),

@@ -75,6 +75,7 @@ jobs:
               git diff --quiet "$BASE$DOTS$HEAD_SHA" -- macos lib/core/platform \
                 pubspec.yaml pubspec.lock .github/workflows/flutter.yml && native=false
               ;;
+            *) ;; # no base to compare: native stays true
           esac
           echo "native=$native" | tee -a "$GITHUB_OUTPUT"
 

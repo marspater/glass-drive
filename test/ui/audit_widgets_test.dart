@@ -48,6 +48,8 @@ Widget wrap(Widget child) => MaterialApp(
   home: Scaffold(body: Center(child: child)),
 );
 
+const renamedA = 'new_a.mov';
+
 void main() {
   group('Smart Folder dialog', () {
     Future<List<SmartFolder>> pumpDialog(
@@ -210,7 +212,7 @@ void main() {
       addTearDown(tester.view.reset);
       var loads = 0;
       var siblings = <String, Set<String>>{
-        '': {'new_a.mov'},
+        '': {renamedA},
       };
       Widget open(Object revision) => dialog(
         revision: revision,
@@ -228,7 +230,7 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 1));
       await tester.pumpWidget(open(before));
       expect(loads, 1);
-      expect(previewSiblings[''], {'new_a.mov'});
+      expect(previewSiblings[''], {renamedA});
 
       siblings = <String, Set<String>>{};
       await tester.pumpWidget(open(Object()));
@@ -265,7 +267,7 @@ void main() {
         await tester.tap(find.byKey(const Key('bulk_rename_retry_button')));
         gate.complete(const {});
         await tester.pumpAndSettle();
-        expect(find.text('new_a.mov'), findsOneWidget);
+        expect(find.text(renamedA), findsOneWidget);
         await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
         await tester.pumpAndSettle();
         expect(executed, hasLength(1));

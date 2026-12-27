@@ -2157,6 +2157,26 @@ class LibraryDatabase {
     });
   }
 
+  static void _addChecksumSets(
+    List<String> sets,
+    List<Object?> args, {
+    required String? md5,
+    required bool edited,
+  }) {
+    final newMd5 = md5 == null || md5.isEmpty ? null : md5;
+    if (edited) {
+      // Old checksums no longer describe the content, unless the md5 proves
+      // it is unchanged. SET expressions read the row's old md5.
+      sets.add('sha1 = CASE WHEN LOWER(md5) = LOWER(?) THEN sha1 END');
+      sets.add('sha256 = CASE WHEN LOWER(md5) = LOWER(?) THEN sha256 END');
+      sets.add('md5 = ?');
+      args.addAll(<Object?>[newMd5, newMd5, newMd5]);
+    } else if (newMd5 != null) {
+      sets.add('md5 = ?');
+      args.add(newMd5);
+    }
+  }
+
   void updateFileExternalMetadata({
     required String fileId,
     String? relPath,
@@ -2182,18 +2202,13 @@ class LibraryDatabase {
         sets.add('modified_time = ?');
         args.add(modifiedTime);
       }
-      final newMd5 = md5 == null || md5.isEmpty ? null : md5;
-      if (size != null || (modifiedTime != null && modifiedTime.isNotEmpty)) {
-        // Old checksums no longer describe the content, unless the md5 proves
-        // it is unchanged. SET expressions read the row's old md5.
-        sets.add('sha1 = CASE WHEN LOWER(md5) = LOWER(?) THEN sha1 END');
-        sets.add('sha256 = CASE WHEN LOWER(md5) = LOWER(?) THEN sha256 END');
-        sets.add('md5 = ?');
-        args.addAll(<Object?>[newMd5, newMd5, newMd5]);
-      } else if (newMd5 != null) {
-        sets.add('md5 = ?');
-        args.add(newMd5);
-      }
+      _addChecksumSets(
+        sets,
+        args,
+        md5: md5,
+        edited:
+            size != null || (modifiedTime != null && modifiedTime.isNotEmpty),
+      );
       if (sets.isEmpty) return;
       args.add(fileId);
       _conn.execute('UPDATE files SET ${sets.join(', ')} WHERE id = ?', args);

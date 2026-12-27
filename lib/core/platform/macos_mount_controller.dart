@@ -567,20 +567,24 @@ class MacosMountController implements MountController {
   Future<int> _dirtyItemsUnder(Directory root) async {
     var dirty = 0;
     await for (final e in root.list(recursive: true, followLinks: false)) {
-      if (e is! File) continue;
-      try {
-        final j = jsonDecode(await e.readAsString());
-        if (j is Map && j['Dirty'] == true) dirty++;
-      } on FormatException {
-        // Half-written or corrupt: fail closed, as _isVfsCacheFileDirty does.
-        // Finder's own litter is not an item record.
-        if (p.basename(e.path) != '.DS_Store') dirty++;
-      } on FileSystemException {
-        // A binary .DS_Store fails as bad UTF-8.
-        if (p.basename(e.path) != '.DS_Store') rethrow;
-      }
+      if (e is File && await _isUnsentItem(e)) dirty++;
     }
     return dirty;
+  }
+
+  Future<bool> _isUnsentItem(File meta) async {
+    try {
+      final j = jsonDecode(await meta.readAsString());
+      return j is Map && j['Dirty'] == true;
+    } on FormatException {
+      // Half-written or corrupt: fail closed, as _isVfsCacheFileDirty does.
+      // Finder's own litter is not an item record.
+      return p.basename(meta.path) != '.DS_Store';
+    } on FileSystemException {
+      // A binary .DS_Store fails as bad UTF-8.
+      if (p.basename(meta.path) != '.DS_Store') rethrow;
+      return false;
+    }
   }
 
   /// Whether [vfsFilePath] has a `"Dirty": true` marker in `vfsMeta`.

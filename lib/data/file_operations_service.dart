@@ -279,6 +279,10 @@ typedef _Placed = ({
   Map<String, ConflictResolution> reviewed,
 });
 
+/// Where a planned arrival will sit; `arrives` is the id new to the folder: the
+/// item moved, or the new copy.
+typedef _Place = ({String? folder, String name, Object? arrives});
+
 /// `earlier` holds the batches of the same user action committed before
 /// `batchId`; one Undo reverses them all.
 typedef _Entry = ({
@@ -1638,12 +1642,7 @@ class FileOperationsService extends ChangeNotifier {
       // All skipped: nothing to check or commit, whatever became of [dest].
       if (plan.intents.isEmpty) return cancelled();
       final result = await _naming<OpResult?>(
-        {
-          ...ids,
-          if (dest != null && _unmade(dest)) dest,
-          ..._creating(plan),
-          for (final i in plan.intents) i.id,
-        },
+        _namingKeys(plan, dest, ids),
         () async {
           // The prompt let the destination be trashed, or its New Folder
           // reverted: nothing may be committed into a folder that is gone.
@@ -1659,17 +1658,50 @@ class FileOperationsService extends ChangeNotifier {
     }
   }
 
+  Set<String> _namingKeys(_Placed plan, String? dest, Iterable<String> ids) => {
+    ...ids,
+    if (dest != null && _unmade(dest)) dest,
+    ..._creating(plan),
+    for (final i in plan.intents) i.id,
+  };
+
   /// [plan] against the index as it is now. A Replace whose rival no longer
   /// holds the name is dropped; null if another item holds a planned name, or a
   /// folder to be entered is gone, so it must be planned again.
   _Placed? _recheck(_Placed plan) {
     if (plan.unmadeTargets.any((f) => !_folderAvailable(f))) return null;
+    final places = _plannedPlaces(plan);
+    if (places == null) return null;
+    final names = <String?, Map<String, String>>{};
+    String? holder(String? folder, String name) =>
+        (names[folder] ??= _names(folder))[name];
+    final rivals = _sortRivals(plan, places, holder);
+    if (rivals == null || _collides(places, rivals.trashed, holder)) {
+      return null;
+    }
+    final spared = rivals.spared;
+    if (spared.isEmpty) return plan;
+    return (
+      intents: [
+        for (final i in plan.intents)
+          if (i.kind != OpKind.trash || !spared.contains(i.id)) i,
+      ],
+      applied: plan.applied,
+      unmadeTargets: plan.unmadeTargets,
+      answers: plan.answers,
+      batch: plan.batch,
+      reviewed: plan.reviewed,
+    );
+  }
+
+  /// Where each item [plan] moves or copies will sit, by source id; null if a
+  /// folder to move into is gone.
+  Map<String, _Place>? _plannedPlaces(_Placed plan) {
     final renamed = {
       for (final i in plan.intents)
         if (i.kind == OpKind.rename) i.id: i.after['name']! as String,
     };
-    // `arrives` is the id new to the folder: the item moved, or the new copy.
-    final places = <String, ({String? folder, String name, Object? arrives})>{};
+    final places = <String, _Place>{};
     // Many moves share a destination: ask about each folder once.
     final available = <String, bool>{};
     for (final i in plan.intents) {
@@ -1691,12 +1723,18 @@ class FileOperationsService extends ChangeNotifier {
         );
       }
     }
+    return places;
+  }
+
+  /// Splits [plan]'s Replace targets into those still to be trashed and those
+  /// no longer in the way; null if an arriving rival moved apart.
+  ({Set<String> trashed, Set<String> spared})? _sortRivals(
+    _Placed plan,
+    Map<String, _Place> places,
+    String? Function(String? folder, String name) holder,
+  ) {
     // By arrival id: a copy's source may itself be an existing file replaced here.
     final arriving = {for (final at in places.values) at.arrives: at};
-    final claimed = <(String?, String)>{};
-    final names = <String?, Map<String, String>>{};
-    String? holder(String? folder, String name) =>
-        (names[folder] ??= _names(folder))[name];
     final trashed = <String>{};
     final spared = <String>{};
     for (final i in plan.intents) {
@@ -1714,28 +1752,26 @@ class FileOperationsService extends ChangeNotifier {
           at != null && rival == null && holder(at.folder, at.name) != i.id;
       (gone ? spared : trashed).add(i.id);
     }
+    return (trashed: trashed, spared: spared);
+  }
+
+  bool _collides(
+    Map<String, _Place> places,
+    Set<String> trashed,
+    String? Function(String? folder, String name) holder,
+  ) {
+    final claimed = <(String?, String)>{};
     for (final at in places.values) {
       // Two arrivals must not share a name, unless one of them replaces the other.
       if (!trashed.contains(at.arrives) && !claimed.add((at.folder, at.name))) {
-        return null;
+        return true;
       }
       final other = holder(at.folder, at.name);
       if (other != null && other != at.arrives && !trashed.contains(other)) {
-        return null;
+        return true;
       }
     }
-    if (spared.isEmpty) return plan;
-    return (
-      intents: [
-        for (final i in plan.intents)
-          if (i.kind != OpKind.trash || !spared.contains(i.id)) i,
-      ],
-      applied: plan.applied,
-      unmadeTargets: plan.unmadeTargets,
-      answers: plan.answers,
-      batch: plan.batch,
-      reviewed: plan.reviewed,
-    );
+    return false;
   }
 
   List<_Item> _childrenOf(String folderId) => [

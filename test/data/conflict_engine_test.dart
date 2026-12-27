@@ -27,6 +27,14 @@ class _NoopGate extends DriveRateGate {
   Future<void> acquire({bool write = false}) async {}
 }
 
+const aTxtTwo = 'a (2).txt';
+const aTxt = 'a.txt';
+const bTxt = 'b.txt';
+const cTxt = 'c.txt';
+const xTxt = 'x.txt';
+const zTxt = 'z.txt';
+const otherTxt = 'other.txt';
+
 void main() {
   group('smart freeName numbering', () {
     test('increments cleanly before extension and skips existing copies', () {
@@ -234,13 +242,13 @@ void main() {
     );
 
     test('separates file and folder applyToAll so file replace never wipes a folder', () async {
-      addFile('ef1', 'a.txt', 'dest');
-      addFile('if1', 'a.txt', 'src');
+      addFile('ef1', aTxt, 'dest');
+      addFile('if1', aTxt, 'src');
       addFolder('ed1', 'Sub', 'dest');
       addFile('ed1_child', 'important.txt', 'ed1');
       addFolder('id1', 'Sub', 'src');
-      addFile('ef2', 'b.txt', 'dest');
-      addFile('if2', 'b.txt', 'src');
+      addFile('ef2', bTxt, 'dest');
+      addFile('if2', bTxt, 'src');
 
       final asked = <String>[];
       final r = await svc.moveBatch(
@@ -470,8 +478,8 @@ void main() {
         bool nonBlocking = false,
       }) async {
         addFolder('other', 'Other', 'root');
-        addFile('rival', 'a.txt', 'dest');
-        addFile('inc', 'a.txt', 'src');
+        addFile('rival', aTxt, 'dest');
+        addFile('inc', aTxt, 'src');
         final asked = <String>[];
         Future<ConflictResolution> answer(NameConflict c) async {
           if (asked.isEmpty) meanwhile();
@@ -526,7 +534,7 @@ void main() {
           );
           expect(asked, ['rival']);
           expect(drive.items['rival']!.trashed, isFalse);
-          expect(namesInDest(), ['a.txt']);
+          expect(namesInDest(), [aTxt]);
         });
 
         test(
@@ -536,7 +544,7 @@ void main() {
               ConflictAction.replace,
               () {
                 change('rival', 'name', 'old.txt');
-                addFile('new', 'a.txt', 'dest');
+                addFile('new', aTxt, 'dest');
               },
               copy: copy,
               nonBlocking: nonBlocking,
@@ -544,18 +552,18 @@ void main() {
             expect(asked, ['rival', 'new']);
             expect(drive.items['rival']!.trashed, isFalse);
             expect(drive.items['new']!.trashed, isTrue);
-            expect(namesInDest(), ['a.txt', 'old.txt']);
+            expect(namesInDest(), [aTxt, 'old.txt']);
           },
         );
 
         test('a Keep Both name taken meanwhile is not reused ($how)', () async {
           await run(
             ConflictAction.keepBoth,
-            () => addFile('new', 'a (2).txt', 'dest'),
+            () => addFile('new', aTxtTwo, 'dest'),
             copy: copy,
             nonBlocking: nonBlocking,
           );
-          expect(namesInDest(), ['a (2).txt', 'a (3).txt', 'a.txt']);
+          expect(namesInDest(), [aTxtTwo, 'a (3).txt', aTxt]);
         });
       }
 
@@ -563,8 +571,8 @@ void main() {
         'a moved item renamed meanwhile is planned under its new name',
         () async {
           final asked = await run(ConflictAction.replace, () {
-            change('inc', 'name', 'b.txt');
-            addFile('new', 'b.txt', 'dest');
+            change('inc', 'name', bTxt);
+            addFile('new', bTxt, 'dest');
           }, copy: false);
           expect(asked, ['rival', 'new']);
           expect(drive.items['rival']!.trashed, isFalse);
@@ -580,10 +588,10 @@ void main() {
         test('an item that reached the destination is not its own rival '
             '(${copy ? 'copy' : 'move'}, '
             '${nonBlocking ? 'non' : ''}blocking)', () async {
-          addFile('r1', 'a.txt', 'dest');
-          addFile('r2', 'b.txt', 'dest');
-          addFile('i1', 'a.txt', 'src');
-          addFile('i2', 'b.txt', 'src');
+          addFile('r1', aTxt, 'dest');
+          addFile('r2', bTxt, 'dest');
+          addFile('i1', aTxt, 'src');
+          addFile('i2', bTxt, 'src');
           final asked = <String>[];
           Future<ConflictResolution> answer(NameConflict c) async {
             if (asked.isEmpty) {
@@ -591,7 +599,7 @@ void main() {
               change('i1', 'parent_id', 'dest');
               drive.items['i1']!.parents = ['dest'];
               change('r2', 'name', 'old2.txt');
-              addFile('n2', 'b.txt', 'dest');
+              addFile('n2', bTxt, 'dest');
             }
             asked.add('${c.incomingId}->${c.existingId}');
             return const ConflictResolution(
@@ -636,19 +644,20 @@ void main() {
             addFolder('src_f', 'Album', 'src');
             (folder, from) = ('dest_f', 'src_f');
           }
-          addFile('rival', 'a.txt', folder);
-          addFile('inc', 'a.txt', from);
+          addFile('rival', aTxt, folder);
+          addFile('inc', aTxt, from);
           // Its rival arrives during the review, so it is asked about after
           // the Rename is planned: only then is a merged folder's name claimed.
-          if (merged) addFile('late', 'z.txt', from);
+          if (merged) addFile('late', zTxt, from);
           final reviews = <List<String>>[];
+          String renameTo() => reviews.length == 1 ? 'new.txt' : otherTxt;
           ConflictResolution decide(NameConflict c) => c.isDirectory
               ? const ConflictResolution(action: ConflictAction.merge)
               : ConflictResolution(
                   action: ConflictAction.rename,
-                  customName: reviews.length == 1 ? 'new.txt' : 'other.txt',
+                  customName: renameTo(),
                 );
-          ConflictResolution answer(NameConflict c) => c.name == 'z.txt'
+          ConflictResolution answer(NameConflict c) => c.name == zTxt
               ? const ConflictResolution(action: ConflictAction.skip)
               : decide(c);
           Iterable<NameConflict> flat(Iterable<NameConflict> all) => [
@@ -659,7 +668,7 @@ void main() {
             'dest',
             onBatchConflict: (conflicts) async {
               if (merged && reviews.isEmpty) {
-                addFile('late_rival', 'z.txt', folder);
+                addFile('late_rival', zTxt, folder);
               } else if (reviews.length == (merged ? 1 : 0)) {
                 addFile('claim', 'new.txt', folder);
               }
@@ -672,7 +681,7 @@ void main() {
           expect(await r.settled, isTrue);
           expect(reviews.length, merged ? 3 : 2);
           expect(reviews.last, ['rival']);
-          expect(drive.items['inc']!.name, 'other.txt');
+          expect(drive.items['inc']!.name, otherTxt);
         });
       }
 
@@ -680,24 +689,24 @@ void main() {
         'two arrivals renamed into one name meanwhile are replanned',
         () async {
           addFolder('other', 'Other', 'root');
-          addFile('rival', 'c.txt', 'dest');
-          addFile('i1', 'a.txt', 'src');
-          addFile('i2', 'b.txt', 'other');
-          addFile('i3', 'c.txt', 'src');
+          addFile('rival', cTxt, 'dest');
+          addFile('i1', aTxt, 'src');
+          addFile('i2', bTxt, 'other');
+          addFile('i3', cTxt, 'src');
           final asked = <String>[];
           final r = await svc.moveBatch(
             ['i1', 'i2', 'i3'],
             'dest',
             nonBlocking: false,
             onConflict: (c) async {
-              if (asked.isEmpty) change('i2', 'name', 'a.txt');
+              if (asked.isEmpty) change('i2', 'name', aTxt);
               asked.add('${c.incomingId}->${c.existingId}');
               return const ConflictResolution(action: ConflictAction.keepBoth);
             },
           );
           expect(await r.settled, isTrue);
           expect(asked, ['i3->rival', 'i2->i1']);
-          expect(namesInDest(), ['a (2).txt', 'a.txt', 'c (2).txt', 'c.txt']);
+          expect(namesInDest(), [aTxtTwo, aTxt, 'c (2).txt', cTxt]);
         },
       );
 
@@ -705,51 +714,51 @@ void main() {
         'a typed name another arrival took meanwhile is asked again',
         () async {
           addFolder('other', 'Other', 'root');
-          addFile('rival', 'a.txt', 'dest');
-          addFile('i1', 'b.txt', 'other');
-          addFile('i2', 'a.txt', 'src');
+          addFile('rival', aTxt, 'dest');
+          addFile('i1', bTxt, 'other');
+          addFile('i2', aTxt, 'src');
           var asked = 0;
           final r = await svc.moveBatch(
             ['i1', 'i2'],
             'dest',
             nonBlocking: false,
             onConflict: (_) async {
-              if (asked++ == 0) change('i1', 'name', 'x.txt');
+              if (asked++ == 0) change('i1', 'name', xTxt);
               return ConflictResolution(
                 action: ConflictAction.rename,
-                customName: asked == 1 ? 'x.txt' : 'y.txt',
+                customName: asked == 1 ? xTxt : 'y.txt',
               );
             },
           );
           expect(await r.settled, isTrue);
           expect(asked, 2);
-          expect(namesInDest(), ['a.txt', 'x.txt', 'y.txt']);
+          expect(namesInDest(), [aTxt, xTxt, 'y.txt']);
         },
       );
 
       test('an arrival renamed out of a Replace is not trashed', () async {
         addFolder('other', 'Other', 'root');
-        addFile('rival', 'c.txt', 'dest');
-        addFile('i1', 'a.txt', 'src');
-        addFile('i2', 'a.txt', 'other');
-        addFile('i3', 'c.txt', 'src');
+        addFile('rival', cTxt, 'dest');
+        addFile('i1', aTxt, 'src');
+        addFile('i2', aTxt, 'other');
+        addFile('i3', cTxt, 'src');
         final r = await svc.moveBatch(
           ['i1', 'i2', 'i3'],
           'dest',
           nonBlocking: false,
           onConflict: (c) async {
-            if (c.existingId == 'rival') change('i2', 'name', 'b.txt');
+            if (c.existingId == 'rival') change('i2', 'name', bTxt);
             return const ConflictResolution(action: ConflictAction.replace);
           },
         );
         expect(await r.settled, isTrue);
         expect(drive.items['i1']!.trashed, isFalse);
-        expect(namesInDest(), ['a.txt', 'b.txt', 'c.txt']);
+        expect(namesInDest(), [aTxt, bTxt, cTxt]);
       });
 
       test('a copied source can also be the file replaced', () async {
-        addFile('x', 'a.txt', 'dest');
-        addFile('y', 'a.txt', 'src');
+        addFile('x', aTxt, 'dest');
+        addFile('y', aTxt, 'src');
         final r = await svc.copyBatch(
           ['x', 'y'],
           destFolderId: 'dest',
@@ -759,16 +768,16 @@ void main() {
         );
         expect(await r.settled, isTrue);
         expect(drive.items['x']!.trashed, isTrue);
-        expect(namesInDest(), ['Copy of a.txt', 'a.txt']);
+        expect(namesInDest(), ['Copy of a.txt', aTxt]);
       });
 
       test(
         'a source that reached dest can be replaced by a later copy',
         () async {
           addFolder('other', 'Other', 'root');
-          addFile('r1', 'a.txt', 'dest');
-          addFile('i1', 'a.txt', 'src');
-          addFile('i2', 'a.txt', 'other');
+          addFile('r1', aTxt, 'dest');
+          addFile('i1', aTxt, 'src');
+          addFile('i2', aTxt, 'other');
           var asked = 0;
           final r = await svc.copyBatch(
             ['i1', 'i2'],
@@ -789,8 +798,8 @@ void main() {
 
       test('a Replace of an earlier arrival is not a collision', () async {
         addFolder('other', 'Other', 'root');
-        addFile('i1', 'a.txt', 'src');
-        addFile('i2', 'a.txt', 'other');
+        addFile('i1', aTxt, 'src');
+        addFile('i2', aTxt, 'other');
         final r = await svc.moveBatch(
           ['i1', 'i2'],
           'dest',
@@ -806,10 +815,10 @@ void main() {
       for (final nonBlocking in [false, true]) {
         test('copy ids follow the order of the sources '
             '(${nonBlocking ? 'non' : ''}blocking)', () async {
-          addFile('r', 'c.txt', 'dest');
-          addFile('i1', 'a.txt', 'src');
-          addFile('i2', 'b.txt', 'dest');
-          addFile('i3', 'c.txt', 'src');
+          addFile('r', cTxt, 'dest');
+          addFile('i1', aTxt, 'src');
+          addFile('i2', bTxt, 'dest');
+          addFile('i3', cTxt, 'src');
           addFile('i4', 'd.txt', 'src');
           final r = await svc.copyBatch(
             ['i1', 'i2', 'i3', 'i4'],
@@ -826,15 +835,15 @@ void main() {
                   id,
                 ]).single['name'],
             ],
-            ['a.txt', 'Copy of b.txt', 'c (2).txt', 'd.txt'],
+            [aTxt, 'Copy of b.txt', 'c (2).txt', 'd.txt'],
           );
         });
       }
 
       test('a copy source that is also the rival is not trashed', () async {
         addFolder('other', 'Other', 'root');
-        addFile('s', 'a.txt', 'dest');
-        addFile('t', 'a.txt', 'src');
+        addFile('s', aTxt, 'dest');
+        addFile('t', aTxt, 'src');
         final r = await svc.copyBatch(
           ['s', 't'],
           destFolderId: 'dest',
@@ -850,8 +859,8 @@ void main() {
 
       test('the batch review asks again about a new rival only', () async {
         addFolder('other', 'Other', 'root');
-        addFile('rival', 'a.txt', 'dest');
-        addFile('inc', 'a.txt', 'src');
+        addFile('rival', aTxt, 'dest');
+        addFile('inc', aTxt, 'src');
         final reviews = <List<String>>[];
         final r = await svc.moveBatch(
           ['inc'],
@@ -859,7 +868,7 @@ void main() {
           onBatchConflict: (conflicts) async {
             if (reviews.isEmpty) {
               change('rival', 'parent_id', 'other');
-              addFile('new', 'a.txt', 'dest');
+              addFile('new', aTxt, 'dest');
             }
             reviews.add([for (final c in conflicts) c.existingId]);
             return ConflictBatchResolution(
@@ -985,7 +994,7 @@ void main() {
       addFile('ef', 'clash.txt', 'dest');
       addFile('if_clash', 'clash.txt', 'src');
       addFile('if_free', 'free.txt', 'src');
-      addFile('other', 'other.txt', 'src');
+      addFile('other', otherTxt, 'src');
       final r = await svc.moveBatch(
         ['if_clash', 'if_free'],
         'dest',
