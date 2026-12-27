@@ -2395,6 +2395,9 @@ class LibraryDbWorker {
 
   Future<void> clearRecentSearches() => _request<void>('clearRecentSearches');
 
+  Future<Map<String, Set<String>>> siblingNamesExcluding(Set<String> ids) =>
+      _request<Map<String, Set<String>>>('siblingNamesExcluding', ids);
+
   Future<Map<String, Object?>> getViewPrefs() =>
       _request<Map<String, Object?>>('getViewPrefs');
 
@@ -2593,6 +2596,12 @@ class LibraryDbWorker {
           case 'clearRecentSearches':
             db.clearRecentSearches();
             req.replyTo.send((id: req.id, result: null, error: null));
+          case 'siblingNamesExcluding':
+            req.replyTo.send((
+              id: req.id,
+              result: db.siblingNamesExcluding(req.arg! as Set<String>),
+              error: null,
+            ));
           case 'getViewPrefs':
             req.replyTo.send((
               id: req.id,

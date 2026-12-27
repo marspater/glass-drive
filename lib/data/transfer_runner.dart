@@ -568,6 +568,13 @@ class TransferRunner implements TaskRunner {
       a['destFolderId']! as String,
     );
     await _orStop(t, _stopStale(t));
+    if (a['rolledBack'] == true) {
+      throw TaskError(
+        '"$name" was not replaced and the original is being put back. '
+        'Upload it again and choose Replace',
+        canRetry: false,
+      );
+    }
     // A later attempt would find its own earlier upload; IgnoreExisting
     // already keeps that from being overwritten.
     final retry =

@@ -460,6 +460,259 @@ void main() {
       expect(drive.items['src_f']!.trashed, isTrue);
     });
 
+    group('the index changes while the conflict prompt is open', () {
+      /// Moves 'inc' (and a copy of it) onto 'rival', running [meanwhile]
+      /// before the first answer.
+      Future<List<String>> run(
+        ConflictAction action,
+        void Function() meanwhile, {
+        required bool copy,
+        bool nonBlocking = false,
+      }) async {
+        addFolder('other', 'Other', 'root');
+        addFile('rival', 'a.txt', 'dest');
+        addFile('inc', 'a.txt', 'src');
+        final asked = <String>[];
+        Future<ConflictResolution> answer(NameConflict c) async {
+          if (asked.isEmpty) meanwhile();
+          asked.add(c.existingId);
+          return ConflictResolution(action: action);
+        }
+
+        final r = copy
+            ? await svc.copyBatch(
+                ['inc'],
+                destFolderId: 'dest',
+                onConflict: answer,
+                nonBlocking: nonBlocking,
+              )
+            : await svc.moveBatch(
+                ['inc'],
+                'dest',
+                onConflict: answer,
+                nonBlocking: nonBlocking,
+              );
+        expect(await r.settled, isTrue);
+        expect((r.applied, r.skipped), (1, 0));
+        return asked;
+      }
+
+      void change(String id, String column, Object value) =>
+          db.execute('UPDATE files SET $column = ? WHERE id = ?', [value, id]);
+
+      List<String> namesInDest() => [
+        for (final r in db.select(
+          "SELECT name FROM files WHERE parent_id = 'dest' AND trashed = 0 "
+          'ORDER BY name',
+        ))
+          r['name'] as String,
+      ];
+
+      for (final (copy, nonBlocking) in [
+        (false, false),
+        (false, true),
+        (true, false),
+        (true, true),
+      ]) {
+        final how =
+            '${copy ? 'copy' : 'move'}, ${nonBlocking ? 'non' : ''}blocking';
+
+        test('a rival moved away is not trashed ($how)', () async {
+          final asked = await run(
+            ConflictAction.replace,
+            () => change('rival', 'parent_id', 'other'),
+            copy: copy,
+            nonBlocking: nonBlocking,
+          );
+          expect(asked, ['rival']);
+          expect(drive.items['rival']!.trashed, isFalse);
+          expect(namesInDest(), ['a.txt']);
+        });
+
+        test(
+          'a name taken by another item is asked about again ($how)',
+          () async {
+            final asked = await run(
+              ConflictAction.replace,
+              () {
+                change('rival', 'name', 'old.txt');
+                addFile('new', 'a.txt', 'dest');
+              },
+              copy: copy,
+              nonBlocking: nonBlocking,
+            );
+            expect(asked, ['rival', 'new']);
+            expect(drive.items['rival']!.trashed, isFalse);
+            expect(drive.items['new']!.trashed, isTrue);
+            expect(namesInDest(), ['a.txt', 'old.txt']);
+          },
+        );
+
+        test('a Keep Both name taken meanwhile is not reused ($how)', () async {
+          await run(
+            ConflictAction.keepBoth,
+            () => addFile('new', 'a (2).txt', 'dest'),
+            copy: copy,
+            nonBlocking: nonBlocking,
+          );
+          expect(namesInDest(), ['a (2).txt', 'a (3).txt', 'a.txt']);
+        });
+      }
+
+      test(
+        'a moved item renamed meanwhile is planned under its new name',
+        () async {
+          final asked = await run(ConflictAction.replace, () {
+            change('inc', 'name', 'b.txt');
+            addFile('new', 'b.txt', 'dest');
+          }, copy: false);
+          expect(asked, ['rival', 'new']);
+          expect(drive.items['rival']!.trashed, isFalse);
+        },
+      );
+
+      for (final (copy, nonBlocking) in [
+        (false, false),
+        (false, true),
+        (true, false),
+        (true, true),
+      ]) {
+        test('an item that reached the destination is not its own rival '
+            '(${copy ? 'copy' : 'move'}, '
+            '${nonBlocking ? 'non' : ''}blocking)', () async {
+          addFile('r1', 'a.txt', 'dest');
+          addFile('r2', 'b.txt', 'dest');
+          addFile('i1', 'a.txt', 'src');
+          addFile('i2', 'b.txt', 'src');
+          final asked = <String>[];
+          Future<ConflictResolution> answer(NameConflict c) async {
+            if (asked.isEmpty) {
+              change('r1', 'name', 'old1.txt');
+              change('i1', 'parent_id', 'dest');
+              drive.items['i1']!.parents = ['dest'];
+              change('r2', 'name', 'old2.txt');
+              addFile('n2', 'b.txt', 'dest');
+            }
+            asked.add('${c.incomingId}->${c.existingId}');
+            return const ConflictResolution(
+              action: ConflictAction.replace,
+              applyToAll: true,
+            );
+          }
+
+          final r = copy
+              ? await svc.copyBatch(
+                  ['i1', 'i2'],
+                  destFolderId: 'dest',
+                  onConflict: answer,
+                  nonBlocking: nonBlocking,
+                )
+              : await svc.moveBatch(
+                  ['i1', 'i2'],
+                  'dest',
+                  onConflict: answer,
+                  nonBlocking: nonBlocking,
+                );
+          expect(await r.settled, isTrue);
+          expect(asked, isNot(contains('i1->i1')));
+          expect(drive.items['i1']!.trashed, isFalse);
+          expect(drive.items['n2']!.trashed, isTrue);
+          expect((r.applied, r.skipped), (1, 1));
+        });
+      }
+
+      test('a copy source that is also the rival is not trashed', () async {
+        addFolder('other', 'Other', 'root');
+        addFile('s', 'a.txt', 'dest');
+        addFile('t', 'a.txt', 'src');
+        final r = await svc.copyBatch(
+          ['s', 't'],
+          destFolderId: 'dest',
+          nonBlocking: false,
+          onConflict: (_) async {
+            change('s', 'parent_id', 'other');
+            return const ConflictResolution(action: ConflictAction.replace);
+          },
+        );
+        expect(await r.settled, isTrue);
+        expect(drive.items['s']!.trashed, isFalse);
+      });
+
+      test('the batch review asks again about a new rival only', () async {
+        addFolder('other', 'Other', 'root');
+        addFile('rival', 'a.txt', 'dest');
+        addFile('inc', 'a.txt', 'src');
+        final reviews = <List<String>>[];
+        final r = await svc.moveBatch(
+          ['inc'],
+          'dest',
+          onBatchConflict: (conflicts) async {
+            if (reviews.isEmpty) {
+              change('rival', 'parent_id', 'other');
+              addFile('new', 'a.txt', 'dest');
+            }
+            reviews.add([for (final c in conflicts) c.existingId]);
+            return ConflictBatchResolution(
+              perConflict: {
+                for (final c in conflicts)
+                  c.id: const ConflictResolution(
+                    action: ConflictAction.replace,
+                  ),
+              },
+            );
+          },
+        );
+        expect(await r.settled, isTrue);
+        expect(reviews, [
+          ['rival'],
+          ['new'],
+        ]);
+        expect(drive.items['rival']!.trashed, isFalse);
+        expect(drive.items['new']!.trashed, isTrue);
+      });
+
+      test('a rival inside a merged folder, moved away, is kept', () async {
+        addFolder('other', 'Other', 'root');
+        addFolder('dest_f', 'Album', 'dest');
+        addFile('rival', 'cover.jpg', 'dest_f');
+        addFolder('src_f', 'Album', 'src');
+        addFile('inc', 'cover.jpg', 'src_f');
+        final r = await svc.moveBatch(
+          ['src_f'],
+          'dest',
+          onConflict: (c) async {
+            if (c.isDirectory) {
+              return const ConflictResolution(action: ConflictAction.merge);
+            }
+            change('rival', 'parent_id', 'other');
+            return const ConflictResolution(action: ConflictAction.replace);
+          },
+        );
+        expect(await r.settled, isTrue);
+        expect(drive.items['rival']!.trashed, isFalse);
+        expect(drive.items['inc']!.parents, ['dest_f']);
+      });
+
+      test('a trashed rival is left out of the batch and its Undo', () async {
+        final asked = await run(ConflictAction.replace, () {
+          change('rival', 'trashed', 1);
+          drive.items['rival']!.trashed = true;
+        }, copy: false);
+        expect(asked, ['rival']);
+        expect(
+          db.select("SELECT 1 FROM operations WHERE file_id = 'rival'"),
+          isEmpty,
+          reason: 'no trash op',
+        );
+        await svc.undo();
+        while (svc.pendingIds.isNotEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(drive.items['inc']!.parents, ['src']);
+        expect(drive.items['rival']!.trashed, isTrue, reason: 'not restored');
+      });
+    });
+
     Future<void> settle(Future<void> Function() step) async {
       await step();
       while (svc.pendingIds.isNotEmpty) {

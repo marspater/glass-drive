@@ -491,10 +491,13 @@ class GalleryController extends ChangeNotifier {
       app.addTagToFiles(files, tagName);
   Future<void> removeTagFromFiles(List<DriveFile> files, String tagName) =>
       app.removeTagFromFiles(files, tagName);
+  Future<Map<String, Set<String>>> loadSiblingNames(List<DriveFile> files) =>
+      app.loadSiblingNames(files);
   List<BulkRenamePreviewItem> previewBulkRename(
     List<DriveFile> files,
     BulkRenameRule rule,
-  ) => app.previewBulkRename(files, rule);
+    Map<String, Set<String>> siblingNames,
+  ) => app.previewBulkRename(files, rule, siblingNames);
   Future<bool> executeBulkRename(
     List<({String fileId, String newName})> renames,
   ) => app.executeBulkRename(renames);

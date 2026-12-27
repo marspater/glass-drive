@@ -212,7 +212,9 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   private func rememberFreeFrame(_ frame: NSRect) {
-    guard !NSScreen.screens.contains(where: { WindowGeometry.isArranged(frame, in: $0.visibleFrame) })
+    // An arranged frame is the app's own, even after `visibleFrame` has moved on.
+    guard arrangement == nil,
+          !NSScreen.screens.contains(where: { WindowGeometry.isArranged(frame, in: $0.visibleFrame) })
     else { return }
     UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.freeFrameDefaultsKey)
   }
@@ -297,6 +299,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   /// Back to the size before the window was filled, tiled or in full screen.
   func restoreWindowSize() {
+    // A toggle AppKit drops mid-transition would leave the restore pending.
+    guard !isInFullScreenTransition else { return }
     if styleMask.contains(.fullScreen) {
       restoresAfterFullScreen = true
       toggleFullScreen(nil)

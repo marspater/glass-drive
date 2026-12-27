@@ -2018,16 +2018,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Names beside [files] that a rename must not collide with.
+  Future<Map<String, Set<String>>> loadSiblingNames(List<DriveFile> files) =>
+      libraryService.siblingNamesExcluding({for (final f in files) f.id});
+
   List<BulkRenamePreviewItem> previewBulkRename(
     List<DriveFile> files,
     BulkRenameRule rule,
+    Map<String, Set<String>> siblingNames,
   ) {
     return BulkRenameEngine.preview(
       files,
       rule,
-      existingNamesByParent: libraryService.siblingNamesExcluding({
-        for (final f in files) f.id,
-      }),
+      existingNamesByParent: siblingNames,
       existingNamesExcludeBatch: true,
     );
   }

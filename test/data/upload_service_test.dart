@@ -1385,4 +1385,101 @@ void main() {
     expect(moveTasks, hasLength(1));
     expect(moveTasks.single.args['moveSource'], isTrue);
   });
+
+  group('a rolled-back Replace is not uploaded again', () {
+    late TaskCentre centre;
+    late UploadService service;
+    late Completer<void> restoring;
+    late List<String> folder;
+
+    UploadService newService() => UploadService(
+      db: db,
+      tasks: centre,
+      settings: () => settings,
+      trashExisting: (id) async => folder.remove(id),
+      restoreExisting: (ids) async {
+        await restoring.future;
+        folder.addAll(ids);
+      },
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+
+    setUp(() {
+      svc.dispose();
+      centre = TaskCentre(
+        runners: [
+          TransferRunner(
+            rc: rc,
+            kind: TransferRunner.uploadKind,
+            pollInterval: const Duration(milliseconds: 1),
+          ),
+        ],
+      );
+      restoring = Completer<void>();
+      folder = ['E1'];
+      service = newService();
+    });
+    tearDown(() {
+      service.dispose();
+      centre.dispose();
+    });
+
+    Future<TaskRecord> failOnNetwork({bool quitFirst = false}) async {
+      final t = (await service.plan(
+        [local('a.mov')],
+        'F1',
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
+      )).single;
+      await waitFor(() => t.resume['jobId'] != null);
+      if (quitFirst) service.dispose();
+      t.attempts = maxTaskAttempts;
+      rc.finish(
+        t.resume['jobId']! as int,
+        success: false,
+        error: 'dial tcp: lookup www.googleapis.com: no such host',
+      );
+      await waitFor(() => t.state == TaskState.failed);
+      if (!quitFirst) expect(service.pendingRestorationIds, ['E1']);
+      return t;
+    }
+
+    Future<void> expectOnlyTheOriginal(TaskRecord t) async {
+      await waitFor(() => t.state == TaskState.failed || rc.copies > 1);
+      expect(rc.copies, 1);
+      expect(t.error, contains('choose Replace'));
+      expect(t.canRetry, isFalse);
+      expect(service.pendingRestorationIds, ['E1']);
+      restoring.complete();
+      await waitFor(() => service.pendingRestorationIds.isEmpty);
+      expect(folder, ['E1']);
+    }
+
+    test('by the network coming back', () async {
+      final t = await failOnNetwork();
+      centre.setOffline(true);
+      centre.setOffline(false);
+      expect(t.state, isNot(TaskState.failed)); // it was auto-retried
+      await expectOnlyTheOriginal(t);
+    });
+
+    test('after a restart found the failure', () async {
+      // The app quit before it saw the upload fail.
+      final t = await failOnNetwork(quitFirst: true);
+      service = newService();
+      unawaited(service.reconcilePendingReplacements());
+      await waitFor(() => service.pendingRestorationIds.isNotEmpty);
+      expect(centre.retry(t.id), isTrue);
+      await expectOnlyTheOriginal(t);
+    });
+
+    test('by a manual Retry', () async {
+      final t = await failOnNetwork();
+      expect(centre.retry(t.id), isTrue);
+      await expectOnlyTheOriginal(t);
+    });
+  });
 }

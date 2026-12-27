@@ -607,15 +607,6 @@ class FileOperationsService extends ChangeNotifier {
     remainingQuotaBytes: remainingQuotaBytes,
   );
 
-  /// [ids], [dest] and each New Folder the chosen placement enters, which the
-  /// dialog recorded. Waited for before the names lock, so no other change
-  /// waits behind it; a folder no chosen action enters is never waited for.
-  Set<String> _moveWaits(
-    List<String> ids,
-    String dest,
-    Set<String> chosenUnmade,
-  ) => {...ids, if (_unmade(dest)) dest, ...chosenUnmade};
-
   Future<OpResult> _move(
     List<String> ids,
     String destFolderId,
@@ -668,40 +659,30 @@ class FileOperationsService extends ChangeNotifier {
       remainingQuotaBytes: remainingQuotaBytes,
     );
     if (placed == null) return _cancelled(items.length);
-    return _naming(
-      _moveWaits(
-        [for (final i in items) i.id],
+    return _commitPlaced(
+      placed,
+      dest: destFolderId,
+      ids: [for (final i in items) i.id],
+      replan: (previous) => _place(
+        _reread(moving),
         destFolderId,
-        _creating(placed),
+        // [names] gained the names the first pass placed: plan afresh.
+        _names(destFolderId),
+        onConflict,
+        placeAs,
+        onBatchConflict: onBatchConflict,
+        remainingQuotaBytes: remainingQuotaBytes,
+        previous: previous,
       ),
-      () async {
-        final plan = await _replan(
-          placed,
-          // [names] gained the names the first pass placed: plan afresh.
-          (previous) => _place(
-            moving,
-            destFolderId,
-            _names(destFolderId),
-            onConflict,
-            placeAs,
-            onBatchConflict: onBatchConflict,
-            remainingQuotaBytes: remainingQuotaBytes,
-            previous: previous,
-          ),
-        );
-        if (plan == null) return _cancelled(items.length);
-        // The prompt let the destination be trashed, or its New Folder
-        // reverted: nothing may be committed into a folder that is gone.
-        _checkFolder(destFolderId);
-        return _commit(
-          'Move',
-          plan.intents,
-          applied: plan.applied,
-          skipped: items.length - plan.applied,
-          requireCreated: plan.unmadeTargets,
-          requireFolder: destFolderId,
-        );
-      },
+      cancelled: () => _cancelled(items.length),
+      commit: (plan) => _commit(
+        'Move',
+        plan.intents,
+        applied: plan.applied,
+        skipped: items.length - plan.applied,
+        requireCreated: plan.unmadeTargets,
+        requireFolder: destFolderId,
+      ),
     );
   }
 
@@ -731,20 +712,14 @@ class FileOperationsService extends ChangeNotifier {
     final newIds = unique.isEmpty
         ? const <String>[]
         : await _drive.takeIds(unique.length);
-    return _naming(
-      {
-        ...unique,
-        if (destFolderId != null && _unmade(destFolderId)) destFolderId,
-      },
-      () => _copy(
-        unique,
-        destFolderId,
-        onConflict,
-        newIds,
-        onBatchConflict: onBatchConflict,
-        nonBlocking: nonBlocking,
-        remainingQuotaBytes: remainingQuotaBytes,
-      ),
+    return _copy(
+      unique,
+      destFolderId,
+      onConflict,
+      newIds,
+      onBatchConflict: onBatchConflict,
+      nonBlocking: nonBlocking,
+      remainingQuotaBytes: remainingQuotaBytes,
     );
   }
 
@@ -757,6 +732,12 @@ class FileOperationsService extends ChangeNotifier {
     bool nonBlocking = false,
     int? remainingQuotaBytes,
   }) async {
+    final waits = {
+      ...fileIds,
+      if (destFolderId != null && _unmade(destFolderId)) destFolderId,
+    };
+    // Waits for the sources; the prompt itself runs outside the names lock.
+    await _naming(waits, () async {});
     final items = [for (final id in fileIds) _item(id)];
     if (items.any((i) => i.isFolder)) {
       throw const FileOpException('Folders can’t be copied.');
@@ -766,36 +747,57 @@ class FileOperationsService extends ChangeNotifier {
     final newIdOf = {
       for (var k = 0; k < items.length; k++) items[k].id: newIds[k],
     };
-    final names = <String?, Map<String, String>>{};
-    Map<String, String> namesIn(String? f) =>
-        names.putIfAbsent(f, () => _names(f));
     _Intent copyOf(_Item i, String? folder, String name) => (
       kind: OpKind.copy,
       id: i.id,
       after: {'newId': newIdOf[i.id], 'name': name, 'parent_id': folder},
     );
+    List<String> idsOf(List<_Intent> intents) => [
+      for (final i in intents)
+        if (i.kind == OpKind.copy) i.after['newId']! as String,
+    ];
+    bool isLocal(_Item i) => destFolderId == null || destFolderId == i.parentId;
+    final elsewhere = <({_Item item, String incomingId})>[
+      for (final i in items)
+        if (!isLocal(i)) (item: i, incomingId: newIdOf[i.id]!),
+    ];
 
-    final intents = <_Intent>[];
-    final elsewhere = <({_Item item, String incomingId})>[];
-    for (final i in items) {
-      if (destFolderId == null || destFolderId == i.parentId) {
-        final taken = namesIn(i.parentId);
-        final name = freeName(
-          'Copy of ${i.name}',
-          (c) => taken.containsKey(c.toLowerCase()),
-        );
-        taken[name.toLowerCase()] = newIdOf[i.id]!;
-        intents.add(copyOf(i, i.parentId, name));
-      } else {
-        elsewhere.add((item: i, incomingId: newIdOf[i.id]!));
-      }
-    }
-    var applied = intents.length;
-    if (elsewhere.isNotEmpty) {
-      if (nonBlocking) {
-        final destNames = namesIn(destFolderId);
-        final immediate = <({_Item item, String incomingId})>[];
-        final conflicting = <({_Item item, String incomingId})>[];
+    /// The "Copy of" copies, named against [namesIn].
+    List<_Intent> localCopies(Map<String?, Map<String, String>> namesIn) => [
+      for (final i in items.where(isLocal))
+        () {
+          final taken = namesIn[i.parentId] ??= _names(i.parentId);
+          final name = freeName(
+            'Copy of ${i.name}',
+            (c) => taken.containsKey(c.toLowerCase()),
+          );
+          taken[name.toLowerCase()] = newIdOf[i.id]!;
+          return copyOf(i, i.parentId, name);
+        }(),
+    ];
+
+    Future<_Placed?> place(
+      List<({_Item item, String incomingId})> incoming,
+      Map<String, String> names, [
+      _Placed? previous,
+    ]) => _place(
+      incoming,
+      destFolderId!,
+      names,
+      onConflict,
+      (i, name) => [copyOf(i, destFolderId, name)],
+      onBatchConflict: onBatchConflict,
+      remainingQuotaBytes: remainingQuotaBytes,
+      previous: previous,
+    );
+
+    if (nonBlocking && elsewhere.isNotEmpty) {
+      final conflicting = <({_Item item, String incomingId})>[];
+      final firstResult = await _naming(waits, () async {
+        _checkFolder(destFolderId!);
+        final namesIn = <String?, Map<String, String>>{};
+        final intents = localCopies(namesIn);
+        final destNames = namesIn[destFolderId] ??= _names(destFolderId);
         for (final entry in elsewhere) {
           final lower = entry.item.name.toLowerCase();
           if (destNames.containsKey(lower)) {
@@ -803,81 +805,88 @@ class FileOperationsService extends ChangeNotifier {
           } else {
             destNames[lower] = entry.incomingId;
             intents.add(copyOf(entry.item, destFolderId, entry.item.name));
-            immediate.add(entry);
           }
         }
-        applied += immediate.length;
-        final firstResult = intents.isEmpty
+        return intents.isEmpty
             ? null
             : await _commit(
                 'Copy',
                 intents,
-                applied: applied,
-                newIds: [
-                  for (final i in intents)
-                    if (i.kind == OpKind.copy) i.after['newId']! as String,
-                ],
+                applied: intents.length,
+                newIds: idsOf(intents),
               );
-        if (conflicting.isEmpty) return _rest(firstResult, items.length);
-        final placed = await _place(
-          conflicting,
-          destFolderId!,
-          destNames,
-          onConflict,
-          (i, name) => [copyOf(i, destFolderId, name)],
-          onBatchConflict: onBatchConflict,
-          remainingQuotaBytes: remainingQuotaBytes,
-        );
-        if (placed == null || placed.intents.isEmpty) {
-          return _rest(firstResult, items.length);
-        }
-        final secondResult = await _commit(
-          'Copy',
-          placed.intents,
-          applied: placed.applied,
-          joins: firstResult?.batchId,
-          requireFolder: destFolderId,
-          newIds: [
-            for (final i in placed.intents)
-              if (i.kind == OpKind.copy) i.after['newId']! as String,
-          ],
-        );
-        return OpResult(
-          batchId: secondResult.batchId ?? firstResult?.batchId,
-          applied: (firstResult?.applied ?? 0) + secondResult.applied,
-          skipped:
-              items.length -
-              ((firstResult?.applied ?? 0) + secondResult.applied),
-          newIds: [...?firstResult?.newIds, ...secondResult.newIds],
-          settled: Future.wait([
-            if (firstResult != null) firstResult.settled,
-            secondResult.settled,
-          ]).then((r) => r.every((ok) => ok)),
-        );
-      }
-      final placed = await _place(
-        elsewhere,
-        destFolderId!,
-        namesIn(destFolderId),
-        onConflict,
-        (i, name) => [copyOf(i, destFolderId, name)],
-        onBatchConflict: onBatchConflict,
-        remainingQuotaBytes: remainingQuotaBytes,
+      });
+      if (conflicting.isEmpty) return _rest(firstResult, items.length);
+      final placed = await place(conflicting, _names(destFolderId));
+      if (placed == null) return _rest(firstResult, items.length);
+      return _commitPlaced(
+        placed,
+        dest: destFolderId,
+        ids: [for (final entry in conflicting) entry.item.id],
+        replan: (previous) =>
+            place(conflicting, _names(destFolderId), previous),
+        cancelled: () => _rest(firstResult, items.length),
+        commit: (plan) async {
+          final secondResult = await _commit(
+            'Copy',
+            plan.intents,
+            applied: plan.applied,
+            joins: firstResult?.batchId,
+            requireFolder: destFolderId,
+            newIds: idsOf(plan.intents),
+          );
+          final applied = (firstResult?.applied ?? 0) + secondResult.applied;
+          return OpResult(
+            batchId: secondResult.batchId ?? firstResult?.batchId,
+            applied: applied,
+            skipped: items.length - applied,
+            newIds: [...?firstResult?.newIds, ...secondResult.newIds],
+            settled: Future.wait([
+              if (firstResult != null) firstResult.settled,
+              secondResult.settled,
+            ]).then((r) => r.every((ok) => ok)),
+          );
+        },
       );
-      if (placed == null) return _cancelled(items.length);
-      intents.addAll(placed.intents);
-      applied += placed.applied;
     }
-    return _commit(
-      'Copy',
-      intents,
-      applied: applied,
-      skipped: items.length - applied,
-      requireFolder: destFolderId,
-      newIds: [
-        for (final i in intents)
-          if (i.kind == OpKind.copy) i.after['newId']! as String,
-      ],
+
+    Future<_Placed?> planAll([_Placed? previous]) async {
+      final namesIn = <String?, Map<String, String>>{};
+      final local = localCopies(namesIn);
+      final placed = elsewhere.isEmpty
+          ? null
+          : await place(
+              elsewhere,
+              namesIn[destFolderId] ??= _names(destFolderId),
+              previous,
+            );
+      if (elsewhere.isNotEmpty && placed == null) return null;
+      return (
+        intents: [...local, ...?placed?.intents],
+        applied: local.length + (placed?.applied ?? 0),
+        unmadeTargets: const <String>{},
+        answers: placed?.answers ?? {},
+        batch: placed?.batch,
+        reviewed: placed?.reviewed ?? {},
+      );
+    }
+
+    final plan = await planAll();
+    if (plan == null) return _cancelled(items.length);
+    return _commitPlaced(
+      plan,
+      dest: destFolderId,
+      ids: fileIds,
+      replan: planAll,
+      cancelled: () => _cancelled(items.length),
+      commit: (plan) => _commit(
+        'Copy',
+        plan.intents,
+        applied: plan.applied,
+        skipped: items.length - plan.applied,
+        requireFolder: destFolderId,
+        newIds: idsOf(plan.intents),
+      ),
     );
   }
 
@@ -1269,30 +1278,23 @@ class FileOperationsService extends ChangeNotifier {
       remainingQuotaBytes: remainingQuotaBytes,
     );
     if (placed == null) return _rest(firstResult, totalCount);
-    return _naming(
-      _moveWaits(
-        [for (final entry in incoming) entry.item.id],
+    return _commitPlaced(
+      placed,
+      dest: dest,
+      ids: [for (final entry in incoming) entry.item.id],
+      // [names] gained the names planned so far: plan afresh.
+      replan: (previous) => _place(
+        _reread(conflicting),
         dest,
-        _creating(placed),
+        _names(dest),
+        onConflict,
+        placeAs,
+        onBatchConflict: onBatchConflict,
+        remainingQuotaBytes: remainingQuotaBytes,
+        previous: previous,
       ),
-      () async {
-        final plan = await _replan(
-          placed,
-          // [names] gained the names planned so far: plan afresh.
-          (previous) => _place(
-            conflicting,
-            dest,
-            _names(dest),
-            onConflict,
-            placeAs,
-            onBatchConflict: onBatchConflict,
-            remainingQuotaBytes: remainingQuotaBytes,
-            previous: previous,
-          ),
-        );
-        if (plan == null || plan.intents.isEmpty) {
-          return _rest(firstResult, totalCount);
-        }
+      cancelled: () => _rest(firstResult, totalCount),
+      commit: (plan) async {
         final secondResult = await _commit(
           label,
           plan.intents,
@@ -1447,6 +1449,8 @@ class FileOperationsService extends ChangeNotifier {
 
     for (var k = 0; k < incoming.length; k++) {
       final (:item, :incomingId) = incoming[k];
+      // It reached [dest] while the prompt was open: it is not its own rival.
+      if (_find(item.id)?.parentId == dest) continue;
       var name = item.name;
       final existing = names[name.toLowerCase()];
       if (existing != null) {
@@ -1582,16 +1586,122 @@ class FileOperationsService extends ChangeNotifier {
       if (i.after['parent_id'] case final String parent) parent,
   };
 
-  /// Plans again after the wait, without asking anything twice: a folder the
-  /// chosen merge was to enter, which Drive refused or a sync removed or
-  /// trashed meanwhile, is placed beside instead of entered. Conflict ids name the rival, so no answer
-  /// about the refused folder applies to the new plan.
-  Future<_Placed?> _replan(
-    _Placed placed,
-    Future<_Placed?> Function(_Placed previous) place,
-  ) {
-    final changed = _foldersWithin(placed).any((f) => !_folderAvailable(f));
-    return changed ? place(placed) : Future.value(placed);
+  /// [moves] as the index names them now: a move keeps the item's own name, so
+  /// a plan made from an old one would never pass [_recheck].
+  List<({_Item item, String incomingId})> _reread(
+    List<({_Item item, String incomingId})> moves,
+  ) => [
+    for (final m in moves) (item: _item(m.item.id), incomingId: m.incomingId),
+  ];
+
+  /// Commits [placed] under the names lock once it still fits the index. If it
+  /// no longer does, [replan] runs with the lock released, so a prompt never
+  /// holds it. Answers are reused; conflict ids name the rival, so a new rival
+  /// is asked about.
+  Future<OpResult> _commitPlaced(
+    _Placed placed, {
+    required String? dest,
+    required Iterable<String> ids,
+    required Future<_Placed?> Function(_Placed previous) replan,
+    required OpResult Function() cancelled,
+    required Future<OpResult> Function(_Placed plan) commit,
+  }) async {
+    var plan = placed;
+    while (true) {
+      // All skipped: nothing to check or commit, whatever became of [dest].
+      if (plan.intents.isEmpty) return cancelled();
+      final result = await _naming<OpResult?>(
+        {
+          ...ids,
+          if (dest != null && _unmade(dest)) dest,
+          ..._creating(plan),
+          for (final i in plan.intents) i.id,
+        },
+        () async {
+          // The prompt let the destination be trashed, or its New Folder
+          // reverted: nothing may be committed into a folder that is gone.
+          if (dest != null) _checkFolder(dest);
+          final current = _recheck(plan);
+          return current == null ? null : await commit(current);
+        },
+      );
+      if (result != null) return result;
+      // A typed name that was taken meanwhile is asked for again.
+      plan.answers.removeWhere(
+        (id, r) =>
+            r.action == ConflictAction.rename &&
+            nameTaken(id.split(':').first, r.customName?.trim() ?? ''),
+      );
+      final next = await replan(plan);
+      if (next == null) return cancelled();
+      plan = next;
+    }
+  }
+
+  /// [plan] against the index as it is now. A Replace whose rival no longer
+  /// holds the name is dropped; null if another item holds a planned name, or a
+  /// folder to be entered is gone, so it must be planned again.
+  _Placed? _recheck(_Placed plan) {
+    if (plan.unmadeTargets.any((f) => !_folderAvailable(f))) return null;
+    final renamed = {
+      for (final i in plan.intents)
+        if (i.kind == OpKind.rename) i.id: i.after['name']! as String,
+    };
+    // `arrives` is the id new to the folder: the item moved, or the new copy.
+    final places = <String, ({String? folder, String name, Object? arrives})>{};
+    for (final i in plan.intents) {
+      final folder = i.after['parent_id'] as String?;
+      if (i.kind == OpKind.move) {
+        if (!_folderAvailable(folder!)) return null;
+        final name = renamed[i.id] ?? _item(i.id).name;
+        places[i.id] = (
+          folder: folder,
+          name: name.toLowerCase(),
+          arrives: i.id,
+        );
+      } else if (i.kind == OpKind.copy) {
+        final name = i.after['name']! as String;
+        places[i.id] = (
+          folder: folder,
+          name: name.toLowerCase(),
+          arrives: i.after['newId'],
+        );
+      }
+    }
+    final arriving = {for (final at in places.values) at.arrives};
+    final names = <String?, Map<String, String>>{};
+    String? holder(String? folder, String name) =>
+        (names[folder] ??= _names(folder))[name];
+    final trashed = <String>{};
+    final spared = <String>{};
+    for (final i in plan.intents) {
+      if (i.kind != OpKind.trash) continue;
+      final at = places[i.after['replacedBy']];
+      // A rival from this same batch is not in the folder yet.
+      final gone =
+          at != null &&
+          !arriving.contains(i.id) &&
+          holder(at.folder, at.name) != i.id;
+      (gone ? spared : trashed).add(i.id);
+    }
+    for (final at in places.values) {
+      final other = holder(at.folder, at.name);
+      if (other != null && other != at.arrives && !trashed.contains(other)) {
+        return null;
+      }
+    }
+    if (spared.isEmpty) return plan;
+    return (
+      intents: [
+        for (final i in plan.intents)
+          if (i.kind != OpKind.trash || !spared.contains(i.id)) i,
+      ],
+      applied: plan.applied,
+      unmadeTargets: plan.unmadeTargets,
+      answers: plan.answers,
+      batch: plan.batch,
+      reviewed: plan.reviewed,
+    );
   }
 
   List<_Item> _childrenOf(String folderId) => [

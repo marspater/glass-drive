@@ -1006,8 +1006,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
-      _db.siblingNamesExcluding(ids);
+  Future<Map<String, Set<String>>> siblingNamesExcluding(
+    Set<String> ids,
+  ) async {
+    final worker = await _ensureDbWorker();
+    return worker.siblingNamesExcluding(ids);
+  }
 
   @override
   Future<List<({String fileId, String newName})>> executeBulkRename(

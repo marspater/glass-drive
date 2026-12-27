@@ -1763,6 +1763,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       activeModal = BulkRenameDialog(
         files: _bulkRenameTargets(controller),
         hostBridge: widget.hostBridge,
+        onLoadSiblingNames: controller.loadSiblingNames,
         onPreview: controller.previewBulkRename,
         onExecute: controller.executeBulkRename,
         onUndo: controller.undoLastBulkRename,

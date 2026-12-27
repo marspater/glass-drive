@@ -158,6 +158,7 @@ void main() {
     List<BulkRenamePreviewItem> preview(
       List<DriveFile> files,
       BulkRenameRule rule,
+      Map<String, Set<String>> siblingNames,
     ) {
       previewCalls++;
       return <BulkRenamePreviewItem>[
@@ -170,24 +171,67 @@ void main() {
       ];
     }
 
-    Widget dialog({List<DriveFile>? files, Future<bool> Function()? onUndo}) =>
-        wrap(
-          BulkRenameDialog(
-            files: files ?? <DriveFile>[fileA],
-            hostBridge: (() {
-              final h = FakeHostPlatformBridge();
-              addTearDown(h.dispose);
-              return h;
-            })(),
-            onPreview: preview,
-            onExecute: (_) async => true,
-            onUndo: onUndo ?? () async => true,
-            canUndo: true,
-            onClose: () {},
-          ),
-        );
+    Widget dialog({
+      List<DriveFile>? files,
+      Future<bool> Function()? onUndo,
+      Future<Map<String, Set<String>>> Function()? load,
+      List<Object>? executed,
+    }) => wrap(
+      BulkRenameDialog(
+        files: files ?? <DriveFile>[fileA],
+        hostBridge: (() {
+          final h = FakeHostPlatformBridge();
+          addTearDown(h.dispose);
+          return h;
+        })(),
+        onLoadSiblingNames: (_) => load?.call() ?? Future.value(const {}),
+        onPreview: preview,
+        onExecute: (renames) async {
+          executed?.add(renames);
+          return true;
+        },
+        onUndo: onUndo ?? () async => true,
+        canUndo: true,
+        onClose: () {},
+      ),
+    );
 
     setUp(() => previewCalls = 0);
+
+    testWidgets(
+      'no rename until sibling names load, and Retry after a failure',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var gate = Completer<Map<String, Set<String>>>();
+        final executed = <Object>[];
+        await tester.pumpWidget(
+          dialog(load: () => gate.future, executed: executed),
+        );
+        await tester.enterText(
+          find.byKey(const Key('bulk_rename_prefix_field')),
+          'new_',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.text('Checking existing names…'), findsOneWidget);
+        expect(executed, isEmpty);
+
+        gate.completeError(StateError('worker died'));
+        await tester.pumpAndSettle();
+        expect(find.text('Could not check existing names.'), findsOneWidget);
+
+        gate = Completer<Map<String, Set<String>>>();
+        await tester.tap(find.byKey(const Key('bulk_rename_retry_button')));
+        gate.complete(const {});
+        await tester.pumpAndSettle();
+        expect(find.text('new_a.mov'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+        await tester.pumpAndSettle();
+        expect(executed, hasLength(1));
+      },
+    );
 
     testWidgets('F-11: a failed undo is reported, not announced as done', (
       tester,
@@ -223,6 +267,7 @@ void main() {
       await tester.pumpWidget(
         dialog(files: <DriveFile>[fileA, file('b', 'b.mov')]),
       );
+      await tester.pump(); // other files reload their sibling names
       expect(find.text('xyzb.mov'), findsOneWidget);
     });
   });
