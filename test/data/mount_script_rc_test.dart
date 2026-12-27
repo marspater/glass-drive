@@ -778,6 +778,34 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       expect(log.readAsLinesSync(), isNot(contains('bootout')));
     });
 
+    File meta(String name) =>
+        File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/$name')
+          ..createSync(recursive: true);
+
+    test('eject refuses metadata it cannot parse', () async {
+      marker.writeAsStringSync('');
+      meta('x.mov').writeAsStringSync('{"Dirty":tr');
+      final status = await unreadableCount().unmount();
+      expect(status.error, contains('still being written'));
+      expect(log.readAsLinesSync(), isNot(contains('bootout')));
+    });
+
+    test('eject refuses metadata it cannot read', () async {
+      marker.writeAsStringSync('');
+      final file = meta('x.mov')..writeAsStringSync('{"Dirty":false}');
+      await Process.run('/bin/chmod', ['0000', file.path]);
+      final status = await unreadableCount().unmount();
+      expect(status.error, contains('Could not verify'));
+      expect(log.readAsLinesSync(), isNot(contains('bootout')));
+    });
+
+    test('a Finder .DS_Store does not block eject', () async {
+      marker.writeAsStringSync('');
+      meta('.DS_Store').writeAsBytesSync([0, 0, 0, 1, 0xff, 0xfe]);
+      await unreadableCount().unmount();
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
     test('eject goes on with a clean cache and no upload count', () async {
       marker.writeAsStringSync('');
       await unreadableCount().unmount();

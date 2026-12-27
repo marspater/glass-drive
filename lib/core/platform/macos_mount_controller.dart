@@ -549,7 +549,12 @@ class MacosMountController implements MountController {
         final j = jsonDecode(await e.readAsString());
         if (j is Map && j['Dirty'] == true) dirty++;
       } on FormatException {
-        // Not an item record.
+        // Half-written or corrupt: fail closed, as _isVfsCacheFileDirty does.
+        // Finder's own litter is not an item record.
+        if (p.basename(e.path) != '.DS_Store') dirty++;
+      } on FileSystemException {
+        // A binary .DS_Store fails as bad UTF-8.
+        if (p.basename(e.path) != '.DS_Store') rethrow;
       }
     }
     return dirty;

@@ -300,6 +300,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       _activeSyncIsolate?.kill(priority: Isolate.immediate);
       _activeSyncIsolate = null;
       _syncRunning = false;
+      // The killed run's statuses are ignored from here, so end it for readers.
+      if (_currentSyncStatus.running) _emitSyncStatus(const SyncStatus());
       // Picks queued under the old account must not go out under the new one.
       _hintLatest.clear();
       _ownedWriteClient?.close();
