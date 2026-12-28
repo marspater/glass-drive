@@ -32,7 +32,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.14.0
-  sqlite3: ^3.9.3
+  sqlite3: ^3.9.4
   crypto: ^3.0.8
   http: ^1.7.0
   path: ^1.9.1
